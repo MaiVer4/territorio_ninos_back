@@ -1,5 +1,5 @@
 # Contratos de API REST, Seguridad y WebSocket
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-23 (commit 7a74796).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-23 (commit be65dc2).
 
 ## 1. Configuración Global, Seguridad y Errores
 - **Context Path del Servidor:** `/territorioninos` (`server.port=8080`). Todas las rutas de controladores empiezan con `/api/...`, por lo que la URL completa en local es `http://localhost:8080/territorioninos/api/...`.
@@ -69,7 +69,7 @@
 | Método | Ruta | Rol | Request | Response | Notas |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/configuracion` | `TODOS` | — | `200 ConfiguracionParqueDTO` | Crea config por defecto si la tabla está vacía. |
-| `PUT` | `/api/configuracion` | `ADMIN` | `ConfiguracionParqueDTO` | `200 ConfiguracionParqueDTO` | Actualiza NIT, razón social, IVA, papel (`58`/`80`), gracia. |
+| `PUT` | `/api/configuracion` | `ADMIN` | `ConfiguracionParqueDTO` | `200 ConfiguracionParqueDTO` | Actualiza NIT, razón social, IVA, papel (`58`/`80`), gracia; preserva `pieTicketLegal` existente si llega vacío/nulo. |
 
 ### 2.5 Atracciones y Tarifas (`AtraccionController`, `TarifaTiempoController`, `TarifaEventoController`)
 | Método | Ruta (incluye alias) | Rol | Request | Response | Notas |
@@ -179,7 +179,7 @@
 | Método | Ruta | Rol | Request | Response | Notas / Errores |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/tienda/catalogo` | PÚBLICO | — | `200 List<CatalogoAtraccionOnlineDTO>` | Retorna solo atracciones `ACTIVO` (queries batch sin N+1) con tarifas vigentes, cupos libres, ocupación, próximo ingreso estimado y `porcentajeImpuesto` configurado. |
-| `POST` | `/api/tienda/comprar` | PÚBLICO | `CompraOnlineRequestDTO` | `201 CompraOnlineResponseDTO` | Checkout invitado con honeypot, validación estricta de pertenencia/vigencia de tarifa, métodos online permitidos y límites de cantidad; no sobrescribe PII de clientes existentes; emite boletas `PAGADO` y envía correo asíncrono tras commit. |
+| `POST` | `/api/tienda/comprar` | PÚBLICO | `CompraOnlineRequestDTO` | `201 CompraOnlineResponseDTO` | Checkout invitado con honeypot, política unificada de **IVA incluido**, validación estricta de pertenencia/vigencia de tarifa, métodos online permitidos y límites de cantidad; no sobrescribe PII de clientes existentes; emite boletas `PAGADO` y envía correo asíncrono tras commit. |
 | `GET` | `/api/tienda/mis-boletos` | PÚBLICO | Query `?documento=` (`identificador`) + `?correo=` o `?codigoOrden=` | `200 List<TicketOnlineDTO>` | Exige verificación en dos factores (documento + correo o código de orden) y retorna boletas activas (`PAGADO`, `EN_USO`, `PAUSADO`) del día con modalidad real resuelta en batch. |
 
 ---
@@ -235,3 +235,4 @@
   - `InicioSesionRequestDTO`: `{ uuidTicket: UUID (@JsonAlias("ticketUuid","ticket_uuid")), atraccionId: Long, timestamp?: LocalDateTime }`
   - `SesionJuegoResponseDTO`: `{ sesionId, ticketUuid, atraccionId, atraccionNombre, menorId, menorNombre, menorEdad, acudienteNombre, acudienteTelefono, acudienteDocumento, operarioNombre, operarioCorreo, horaInicio, horaFin, duracionSegundos, segundosRestantes, tiempoRestantePausa, fechaPausa, estadoSesion, segundosExceso, intentosTotales, intentosRestantes, alertaPreExpiracion, tiempoExpirado }`
   - `RotacionAtraccionDTO`: `{ atraccionId, nombreAtraccion, nombre (alias), tipoAtraccion, tipo (alias), capacidadMaxima, cantidadTotalUsos, volumenVisitas (alias), ingresosBrutos, tiempoPromedioMinutos, porcentajeOcupacion, ocupacionPromedioPorcentaje (alias), horaMayorAfluencia }`
+  - `ReporteGraficosDTO`: `{ ventasPorHora: List<VentaPorHoraDTO>, evolucionSemanal: List<EvolucionSemanalDTO>, evolucionMensual: List<EvolucionMensualDTO> }` (`EvolucionMensualDTO = { etiquetaSemana, ingresosCop }`)

@@ -1,5 +1,5 @@
 # Mapa de Arquitectura y Componentes del Frontend (`territorio-front`)
-> Fuente de verdad: `/home/vera/Downloads/territorio-front/src/app/**`, `package.json`, `angular.json`. Última sincronización: 2026-11-23 (commit fbc5730).
+> Fuente de verdad: `/home/vera/Downloads/territorio-front/src/app/**`, `package.json`, `angular.json`. Última sincronización: 2026-11-23 (commit d39ff38).
 
 ## 1. Stack, Convenciones y Reglas de Desarrollo
 - **Stack:** Angular `21.2.0` (100% Standalone Components), Signals (`signal`, `computed`, `effect`), RxJS (`HttpClient`), Tailwind CSS `3.4.19`, Angular Material Icons (`material-symbols-outlined`), STOMP/WebSocket, Vitest `4.0.8`.
@@ -40,7 +40,6 @@
 
 ### Comportamiento de Guards e Interceptors (`src/app/core/`)
 - **`authGuard` (`core/guards/auth.guard.ts`):** Verifica `authService.isAuthenticated()`. Si no está autenticado, redirige a `/login?returnUrl=<url>`. Si está autenticado pero su rol no está en `data.roles` (buscando recursivamente en rutas padre), redirige a `/unauthorized`.
-- **`cajaAbiertaGuard` (`core/guards/caja-abierta.guard.ts`):** Llama a `cajaService.verificarCajaAbierta()`. Si retorna `false` o error, muestra `notificationService.warn(...)` y redirige a `/taquilla/apertura`.
 - **`jwtInterceptor` (`core/interceptors/jwt.interceptor.ts`):** Lee `localStorage.getItem('tdn_jwt_token')` (que guarda un JSON `{ token, tipoToken, id, nombre, correo, rol }`) e inyecta `Authorization: Bearer <token>` **únicamente** en URLs internas (`/api` o `environment.apiUrl`), excluyendo `/api/auth/login`, `/forgot-password` y `/reset-password`.
 - **`errorInterceptor` (`core/interceptors/error.interceptor.ts`):**
   - En `401` (fuera de `/auth/login` y `/auth/logout`): ejecuta `authService.logout(true)` para limpiar sesión sin bucle circular.
@@ -56,8 +55,8 @@
 | `ClienteService` | `GET /clientes/documento/{doc}`, `POST /clientes`, `PUT /clientes/{id}` | — | Búsqueda de adulto responsable por documento y registro/actualización junto con sus menores. |
 | `AtraccionService` | `GET /atracciones`, `GET /atracciones/activas`, `GET /ventas/catalogo`, `GET /atracciones/{id}`, `POST /atracciones`, `PUT /atracciones/{id}`, `DELETE /atracciones/{id}` | — | CRUD de atracciones, consulta de atracciones activas y carga del catálogo de venta POS con tarifas y cupos en tiempo real. |
 | `TarifaService` | `GET/POST/PUT/DELETE /tarifas-tiempo...` y `/tarifas-evento...` | — | Gestión de bloques de tiempo (`TarifaBloque`) y paquetes de intentos (`TarifaEvento`) por atracción. |
-| `VentaCalculoService` | *(Cálculo local)* | — | Cálculo de subtotales, IVA (`INCLUIDO`/`ADICIONAL`), cambio en efectivo y armado de `ResumenLiquidacionPOS`. |
-| `ColaEmisionService` | `POST /ventas/procesar` (vía sincronización) | `ordenes`, `ordenReciente`, `boletasGeneradas`, `historialTicketsTurno`, `ordenesPendientes` | Orquesta la emisión de boletas tras el pago en POS, reconciliando por UUID e índice local por orden `idVenta`, totales fiscales/IVA real, UUIDs y `horaIngresoEstimada`/`ingresoTexto` con `PrintService`. |
+| `VentaCalculoService` | *(Cálculo local)* | — | Cálculo unificado de subtotales, **IVA incluido** (`PORCENTAJE_IVA_DEFAULT = 0`), cambio en efectivo y armado de `ResumenLiquidacionPOS`. |
+| `ColaEmisionService` | `POST /ventas/procesar` (`sincronizarVentaBackend`) | `ordenes`, `ordenReciente`, `boletasGeneradas`, `historialTicketsTurno`, `ordenesPendientes` | Orquesta construcción de orden física (`construirOrdenFisica`), registro tras confirmación (`registrarOrdenEnCola`) y reconciliación por `idVenta`/UUID/`ingresoTexto` (`reconciliarOrdenConBackend`), sin suscripciones ocultas ni payload duplicado. |
 | `PrintService` | *(Usa `ConfiguracionService` + `window.print()`)* | `imprimiendo`, `ordenEnImpresion`, `boletasEnImpresion`, `anchoPapelMm`, `configParque` | Normaliza configuración fiscal/impresión (`aplicarConfiguracion`), inyecta `@page` dinámico de `58mm`/`80mm` y lanza diálogo de impresión. |
 | `TicketConsultaService` | `GET /tickets/buscar?criterio=`, `GET /tickets/{uuid}` | — | Búsqueda de boletas en taquilla y cálculo de estado visual (`PAGADO`, `EN_USO`, `CONSUMIDO`) y tiempo restante. |
 | `TicketReimpresionService` | `POST /tickets/{uuid}/reimprimir` | `historialReimpresiones`, `ultimaReimpresion`, `procesandoReimpresion` | Solicita reimpresión justificada (`ATASCO_PAPEL`, `FALTA_PAPEL`, `BOLETA_ILEGIBLE`), marca boleta como `REIMPRESIÓN` y soporta cola offline. |
@@ -70,46 +69,47 @@
 | `ConfiguracionService` | `GET /configuracion`, `PUT /configuracion` | — | Lectura y actualización de datos fiscales del parque, ancho de papel y tiempo de gracia. |
 | `UsuarioService` | `GET/POST/PUT/DELETE /usuarios` | — | Gestión de colaboradores (`ADMINISTRADOR`, `TAQUILLERO`, `OPERARIO`). |
 | `NotificationService` / `SoundNotificationService` / `PosAudioService` | *(UI / Web Audio API)* | `sonidoHabilitado`, `vibracionHabilitada` | Toasts (`ToastNotificationComponent`), sonidos de confirmación de pago POS, beep de escaneo QR y alarma sonora/vibración de tiempo agotado. |
-| `TiendaService` | `GET /tienda/catalogo`, `POST /tienda/comprar`, `GET /tienda/mis-boletos` | `catalogo`, `cargandoCatalogo`, `carrito`, `carritoAbierto`, `porcentajeImpuesto`, `ordenReciente`, `boletasLocales` | Gestión del portal de compras públicas (preservando `ocupacionActual`, `horaProximoIngreso`, `ingresoTexto` e IVA real `porcentajeImpuesto` desde backend), cesta de boletas en tiempo real, verificación 2FA en `consultarBoletos` y persistencia de QRs. |
+| `TiendaService` | `GET /tienda/catalogo`, `POST /tienda/comprar`, `GET /tienda/mis-boletos` | `catalogo`, `cargandoCatalogo`, `carrito`, `carritoAbierto`, `porcentajeImpuesto` (default `0`), `ordenReciente`, `boletasLocales` | Gestión del portal de compras públicas (preservando `ocupacionActual`, `horaProximoIngreso`, `ingresoTexto` e **IVA incluido** real desde backend), cesta de boletas en tiempo real, verificación 2FA en `consultarBoletos` y persistencia de QRs. |
 
 ---
 
 ## 4. Mapa de Componentes por Feature (`src/app/features/` y `shared/`)
 - **`features/tienda/`:**
-  - `pages/landing/tienda-landing.component.ts`: Cara comercial y pública del parque (`/`), storefront e-commerce estilo parque de diversiones/Figma Make ("Tickets para Parque de Aventuras"), con configurador express de pases interactivo en el hero, boletos troquelados (voucher cards con muescas circulares y línea punteada), selector táctil de duración/precio en tarjeta, stepper de cantidad, ticker de anuncios en vivo, filtros por tipo/edad (`Todas las Boletas`, `Por Tiempo`, `Por Caídas`, `Primera Infancia`, `Exploradores`), sección "Cómo Funciona", paquetes de cumpleaños VIP, pilares de confianza, acordeón interactivo FAQ, barra flotante de bolsa en móvil y horarios/ubicación.
+  - `pages/landing/tienda-landing.component.ts`: Cara comercial y pública (`/`), con configurador express en el hero (imagen `/parque-hero.webp`, `fetchpriority="high"`, `cuposTotalesLibres` fallback `0`, `edadMinima ?? 4`), delegado de vitrina (`TiendaCatalogoGridComponent`) y pie/FAQs (`TiendaFaqFooterComponent`).
+  - `components/tienda-catalogo-grid/tienda-catalogo-grid.component.ts`: Grilla interactiva de atracciones con filtros por categoría/edad, selector rápido de tarifas y stepper de cantidad.
+  - `components/tienda-faq-footer/tienda-faq-footer.component.ts`: Pasos "Cómo Funciona", banner de cumpleaños, acordeón FAQ, ubicación dinámica (`CONFIG_PARQUE_DEFAULT`, Armenia Quindío) y footer.
   - `pages/mis-boletos/mis-boletos.component.ts`: Visualizador, comprobante imprimible (`factura-compra-online`) con desglose de totales/aviso de aforo lleno y buscador 2FA (cédula + correo/código de orden) con badges de ingreso aproximado, formato de modalidad sin unidades duplicadas y código QR ampliable.
   - `components/normas-modal/normas-modal.component.ts`: Modal accesible de normas de seguridad, aforo, requisitos de medias antideslizantes, acompañamiento y tarifas activas por atracción.
   - `components/modalidad-modal/modalidad-modal.component.ts`: Diálogo de selección de tarifas (input `atraccion` reactivo vía signal y cálculo consistente de `MINUTO_BASE`) y datos de menor con validación de edad en tiempo real.
-  - `components/carrito-drawer/carrito-drawer.component.ts`: Panel lateral/inferior de cesta con sugerencias de cross-selling, edición/validación obligatoria de nombre y edad del menor por ítem, checkout reactivo con signals, honeypot y notificaciones vía `NotificationService`.
-  - `components/pasarela-modal/pasarela-modal.component.ts`: Simulador interactivo de pagos (Nequi, PSE, Tarjeta) con validación de datos, bloqueo de cierre en proceso y limpieza de temporizador en `ngOnDestroy`.
+  - `components/carrito-drawer/carrito-drawer.component.ts`: Panel lateral de cesta con bloqueo de cierre durante `guardandoCompra()`, catálogo indexado O(1) (`mapaCatalogo`), validación de menor, DTO limpio sin campos legacy, honeypot y notificaciones vía `NotificationService`.
+  - `components/pasarela-modal/pasarela-modal.component.ts`: Simulador de pagos (Nequi, PSE, Tarjeta) con `datosPagoValidos` reactivo basado en signals (incluye expiración `MM/YY` y `totalPagar > 0`), bloqueo de cierre y limpieza en `ngOnDestroy`.
 - **`features/auth/pages/`:** `login`, `forgot-password`, `reset-password`, `unauthorized`.
 - **`features/taquilla/`:**
   - `pages/apertura/apertura.component.ts`: Pantalla de apertura de turno de caja antes de entrar al POS.
-  - `pages/pos/pos.component.ts` (`TaquillaPosComponent`): Pantalla principal de taquilla. Coordina catálogo, carrito (depurando ítems si una atracción pasa a `FUERA_DE_SERVICIO` vía WS), registro de cliente/menores, cobro, espera de sincronización backend antes de imprimir, badges de ingreso en cola/carrusel e impresión y cierre de caja.
+  - `pages/pos/pos.component.ts` (`TaquillaPosComponent`): Pantalla principal de taquilla. Coordina catálogo, carrito (`pos-cart`), búsqueda de cliente/menores (`afterNextRender` para foco, cooldown 60s), cobro **confirmado por backend** antes de encolar/limpiar carrito/imprimir (`sincronizarVentaBackend` -> `registrarOrdenEnCola`), `<app-cola-emision-panel>` y cierre de caja.
   - `components/`:
-    - `catalogo-atracciones`: Tarjetas de atracciones con tarifas de tiempo/evento, cupos en vivo, validación de operario asignado y sobreventa con hora de ingreso estimada (`AHORA` o diferida).
-    - `pos-cart`: Carrito de compras con asignación de menor por boleta, badge de ingreso aproximado ante aforo lleno y cálculo en vivo (permite venta con aforo completo).
-    - `cliente-form` y `menores-chips`: Búsqueda por cédula, alta rápida de adulto y selección de menores.
-    - `confirmar-pago-modal`: Selección de medio de pago (`EFECTIVO`, `TARJETA_DEBITO`, `TARJETA_CREDITO`, `TRANSFERENCIA`), badge de ingreso aproximado, cálculo de vueltas y disparo de venta.
-    - `apertura-caja-modal` y `arqueo-caja-modal`: Conteo físico por denominación de billetes/monedas y cierre ciego.
+    - `catalogo-atracciones`: Tarjetas de atracciones con view-model reactivo (`atraccionesViewModel`), tarifas, cupos en vivo, operario asignado y sobreventa con hora de ingreso estimada (`AHORA` o diferida vía `pos.util.ts`).
+    - `pos-cart`: Carrito de compras con asignación de menor, medio de pago integrado, vueltas y cálculo en vivo de IVA incluido (default `0%`, `track claveLinea`).
+    - `cola-emision-panel`: Panel lateral de cola de impresión física, selector 58mm/80mm y carrusel QR por orden.
+    - `menores-chips`: Búsqueda por cédula y selección rápida de menores (`afterNextRender`, `getClaveMenor`).
+    - `apertura-caja-modal` y `arqueo-caja-modal`: Conteo físico por denominación de billetes/monedas (`formatearCOP` compartido vía `pos.util.ts`) y cierre ciego.
     - `consulta-tickets` y `reimpresion-modal`: Búsqueda de boletas emitidas y reimpresión con motivo obligatorio.
 - **`features/operario/`:**
   - `pages/seleccion/seleccion.component.ts` (`OperarioSeleccionComponent`): Contenedor operativo que muestra la estación asignada, el escáner QR y la cola activa; desvincula la estación confirmada al cerrar sesión.
   - `components/`: `seleccion-atraccion` (espera confirmación del backend antes de emitir `estacionConfirmada`), `scanner-qr` (cámara en vivo con fallback tolerante + fallback de captura con foto nativa móvil para entornos HTTP/insecure context + entrada manual + autorización de sobreaforo contra backend con señal `autorizandoSupervisor`), `resultado-validacion`, `cola-usuarios` (tarjetas ordenadas por urgencia), `cronometro` (temporizador regresivo con semáforo y pausas), `modo-evento` (contador de caídas/intentos y cronómetro de ronda).
 - **`features/admin/`:**
   - `layout/admin-layout`: Sidebar de navegación administrativa, header con usuario actual y `<router-outlet>`.
-  - `pages/`: `dashboard` (KPIs y aforo en vivo vía WS), `atracciones` (+ `atraccion-form` unificado con gestión directa de tarifas y modalidades libres, `tarifas-modal`), `asignaciones`, `colaboradores` (+ `colaborador-form`), `turnos` (historial y conciliación con fecha local vía `date.util.ts`), `reportes` (tablas, gráficos, exportación CSV/PDF y rango local vía `date.util.ts`), `auditoria` (+ `components/ticket-timeline`, `date.util.ts` en CSV, integrado con `ReportesAtraccionPanelComponent` en pestaña 'Novedades y Daños' con badge dinámico evitando carga duplicada con `?tab=novedades`, y guarda anti-doble-clic `actualizandoId`/manejo de errores/`reportesVista` `computed` en el panel y exportación CSV), `configuracion` (+ `ticket-preview`).
-- **`shared/components/`:**
-  - `qr-viewer`: Renderizador de código QR con validación óptica.
-  - `ticket-print-template`: Plantilla térmica oculta en pantalla y visible en `@media print` (soporta 58mm/80mm, modo `soloFactura`, IVA real configurable, formato de menor con edad y resalte de hora/texto de ingreso diferido).
-  - `toast-notification`: Componente visual de notificaciones.
+  - `pages/`: `dashboard` (KPIs reales desde `evolucionMensual` y `consultarTurnosConciliacion`, enlace a `/admin/turnos` y aforo en vivo vía WS), `atracciones` (+ `atraccion-form` unificado con gestión directa de tarifas y modalidades libres), `asignaciones`, `colaboradores` (+ `colaborador-form`), `turnos` (historial y conciliación con fecha local vía `date.util.ts`), `reportes` (tablas, gráficos, exportación CSV/PDF y rango local vía `date.util.ts`), `auditoria` (+ `components/ticket-timeline`, `date.util.ts` en CSV, integrado con `ReportesAtraccionPanelComponent` en pestaña 'Novedades y Daños' con badge dinámico evitando carga duplicada con `?tab=novedades`, y guarda anti-doble-clic `actualizandoId`/manejo de errores/`reportesVista` `computed` en el panel y exportación CSV), `configuracion` (preserva `pieTicketLegal`, `setPorcentajeImpuesto(0)` desactiva `aplicaImpuesto` + `ticket-preview`).
+- **`shared/` y `core/utils/`:**
+  - `shared/pipes/cop-currency.pipe.ts` (`CopCurrencyPipe`, pipe `cop`), `core/utils/pos.util.ts` (`getClaveMenor`, `formatearCOP`, `esIngresoDiferido`, `obtenerIngresoTexto`) y `core/utils/tienda.util.ts` (`calcularPrecioDesde`, `esAtraccionPorTiempo`, `esAtraccionPorCaidas`, `obtenerTarifaSeleccionadaAtraccion`, `cardColorClass`).
+  - `shared/components/`: `qr-viewer`, `ticket-print-template` (58/80mm, `soloFactura`, IVA incluido configurable), `toast-notification`.
 
 ---
 
 ## 5. Guía Rápida: "¿Dónde tocar para...?"
 | Tarea en Frontend | Archivos exactos a consultar/editar |
 | :--- | :--- |
-| Cambiar el flujo de cobro, carrito o emisión de tickets en POS | `features/taquilla/pages/pos/pos.component.ts`, `core/services/cola-emision.service.ts`, `features/taquilla/components/confirmar-pago-modal/` |
+| Cambiar el flujo de cobro, carrito o emisión de tickets en POS | `features/taquilla/pages/pos/pos.component.ts`, `core/services/cola-emision.service.ts`, `features/taquilla/components/pos-cart/`, `features/taquilla/components/cola-emision-panel/` |
 | Modificar apertura, conteo de billetes o cierre ciego de caja | `core/services/caja.service.ts`, `features/taquilla/components/arqueo-caja-modal/arqueo-caja-modal.component.ts` |
 | Ajustar diseño de tirilla impresa o vista previa de ticket | `shared/components/ticket-print-template/ticket-print-template.component.ts`, `core/services/print.service.ts`, `features/admin/pages/configuracion/ticket-preview.component.ts` |
 | Tocar escaneo QR, cronómetro de juego o contador de caídas | `core/services/operacion.service.ts`, `features/operario/components/scanner-qr/`, `cronometro/`, `modo-evento/` |
