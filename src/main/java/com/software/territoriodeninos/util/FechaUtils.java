@@ -6,11 +6,16 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.List;
+import java.util.function.Function;
 
 /**
  * Utilidades para el parseo y manejo flexible de fechas y rangos temporales en reportes.
  */
 public final class FechaUtils {
+
+    private static final DateTimeFormatter FORMATO_ESPACIO = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private FechaUtils() {}
 
@@ -31,41 +36,35 @@ public final class FechaUtils {
         }
         String s = fechaStr.trim();
 
-        // 1. Formato ISO Local Date Time (ej: 2026-11-14T10:30:00)
-        try {
-            return LocalDateTime.parse(s, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-        } catch (Exception ignored) {}
+        List<Function<String, LocalDateTime>> estrategias = List.of(
+                val -> LocalDateTime.parse(val, DateTimeFormatter.ISO_LOCAL_DATE_TIME),
+                val -> OffsetDateTime.parse(val).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime(),
+                val -> LocalDateTime.parse(val, DateTimeFormatter.ISO_DATE_TIME),
+                val -> LocalDateTime.parse(val, FORMATO_ESPACIO),
+                val -> ajustarSoloFecha(LocalDate.parse(val, DateTimeFormatter.ISO_LOCAL_DATE), finDelDia)
+        );
 
-        // 2. Formato con Zona/Offset ISO (ej: 2026-11-14T10:30:00Z)
-        try {
-            return OffsetDateTime.parse(s).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
-        } catch (Exception ignored) {}
+        for (Function<String, LocalDateTime> estrategia : estrategias) {
+            try {
+                return estrategia.apply(s);
+            } catch (DateTimeParseException ignored) {
+                // Intentar siguiente formato soportado
+            }
+        }
 
-        // 3. Formato ISO Date Time genérico
-        try {
-            return LocalDateTime.parse(s, DateTimeFormatter.ISO_DATE_TIME);
-        } catch (Exception ignored) {}
-
-        // 4. Formato clásico con espacio "yyyy-MM-dd HH:mm:ss"
-        try {
-            return LocalDateTime.parse(s, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        } catch (Exception ignored) {}
-
-        // 5. Formato solo fecha "yyyy-MM-dd"
-        try {
-            LocalDate d = LocalDate.parse(s, DateTimeFormatter.ISO_LOCAL_DATE);
-            return finDelDia ? d.atTime(LocalTime.MAX) : d.atStartOfDay();
-        } catch (Exception ignored) {}
-
-        // 6. Subcadena si empieza con YYYY-MM-DD (longitud >= 10)
         if (s.length() >= 10) {
             try {
-                LocalDate d = LocalDate.parse(s.substring(0, 10), DateTimeFormatter.ISO_LOCAL_DATE);
-                return finDelDia ? d.atTime(LocalTime.MAX) : d.atStartOfDay();
-            } catch (Exception ignored) {}
+                return ajustarSoloFecha(LocalDate.parse(s.substring(0, 10), DateTimeFormatter.ISO_LOCAL_DATE), finDelDia);
+            } catch (DateTimeParseException ignored) {
+                return null;
+            }
         }
 
         return null;
+    }
+
+    private static LocalDateTime ajustarSoloFecha(LocalDate fecha, boolean finDelDia) {
+        return finDelDia ? fecha.atTime(LocalTime.MAX) : fecha.atStartOfDay();
     }
 
     /**
