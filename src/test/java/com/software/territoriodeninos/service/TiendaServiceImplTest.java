@@ -362,4 +362,38 @@ class TiendaServiceImplTest {
         assertEquals(horaEstimada, res.get(0).horaIngresoEstimada());
         assertEquals("17:45 (aprox.)", res.get(0).ingresoTexto());
     }
+
+    @Test
+    @DisplayName("procesarCompraOnline - Desglosa IVA incluido del 19% sin sumar impuesto extra encima del precio publicado")
+    void procesarCompraOnline_ConIva19_AplicaIvaIncluido() {
+        ConfiguracionParque configIva = ConfiguracionParque.builder()
+                .aplicaImpuesto(true)
+                .porcentajeImpuesto(new BigDecimal("19.00"))
+                .build();
+        ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Lucas", 6, 2);
+        CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
+                "1098765432", "Carlos", "Mendoza", "3101234567",
+                "carlos@gmail.com", MetodoPago.NEQUI, List.of(item), null
+        );
+
+        when(clienteRepository.findByNumeroDocumento("1098765432")).thenReturn(Optional.of(clienteExistente));
+        when(configuracionParqueRepository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configIva));
+        when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionActiva));
+        when(tarifaTiempoRepository.findById(100L)).thenReturn(Optional.of(tarifaTiempo));
+        when(menorRepository.findByClienteIdAndNombreCompletoIgnoreCase(10L, "Lucas"))
+                .thenReturn(Optional.of(Menor.builder().id(20L).nombreCompleto("Lucas").edad(6).cliente(clienteExistente).build()));
+        when(ventaRepository.save(any(Venta.class))).thenAnswer(inv -> {
+            Venta v = inv.getArgument(0);
+            v.setId(88L);
+            return v;
+        });
+        when(detalleVentaRepository.save(any(DetalleVenta.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CompraOnlineResponseDTO res = tiendaService.procesarCompraOnline(req);
+
+        assertEquals(new BigDecimal("25210.08"), res.subtotal());
+        assertEquals(new BigDecimal("4789.92"), res.impuestos());
+        assertEquals(new BigDecimal("30000.00"), res.total());
+    }
 }

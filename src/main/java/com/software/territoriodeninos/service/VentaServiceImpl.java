@@ -160,11 +160,8 @@ public class VentaServiceImpl implements VentaService {
         // 4. Validación individual de ítems y preparación para cotización
         ResultadoValidacionItems resultadoItems = procesarYValidarItems(request.items(), cliente);
 
-        // 5. Liquidación financiera y cálculo de cambio (soportando modalidad IVA incluido del POS)
-        CotizacionResponseDTO cotizacion = ajustarCotizacionSegunModalidadPos(
-                liquidarCotizacion(resultadoItems.itemsParaCotizar(), request.descuento()),
-                request.montoRecibido()
-        );
+        // 5. Liquidación financiera y cálculo de cambio (política única determinística)
+        CotizacionResponseDTO cotizacion = liquidarCotizacion(resultadoItems.itemsParaCotizar(), request.descuento());
         BigDecimal montoTotal = cotizacion.totalNeto();
         BigDecimal cambio = validarYCalcularCambio(request.montoRecibido(), montoTotal);
 
@@ -435,40 +432,6 @@ public class VentaServiceImpl implements VentaService {
     private CotizacionResponseDTO liquidarCotizacion(List<ItemCotizacionDTO> itemsParaCotizar, BigDecimal descuento) {
         CotizacionRequestDTO cotizacionRequest = new CotizacionRequestDTO(itemsParaCotizar, null, descuento);
         return ventaCalculoService.cotizarVenta(cotizacionRequest);
-    }
-
-    private CotizacionResponseDTO ajustarCotizacionSegunModalidadPos(
-            CotizacionResponseDTO cotizacion,
-            BigDecimal montoRecibidoParam
-    ) {
-        if (cotizacion == null || montoRecibidoParam == null) {
-            return cotizacion;
-        }
-        // Si la configuración tiene IVA activo pero el POS opera con tarifas de IVA incluido
-        // (montoRecibido >= baseGravable y montoRecibido < totalNeto con IVA sumado encima)
-        if (cotizacion.impuestos() != null
-                && cotizacion.impuestos().compareTo(BigDecimal.ZERO) > 0
-                && cotizacion.baseGravable() != null
-                && montoRecibidoParam.compareTo(cotizacion.baseGravable()) >= 0
-                && montoRecibidoParam.compareTo(cotizacion.totalNeto()) < 0) {
-            BigDecimal totalIncluido = cotizacion.baseGravable().setScale(2, RoundingMode.HALF_UP);
-            BigDecimal divisor = BigDecimal.ONE.add(
-                    cotizacion.porcentajeImpuesto().divide(new BigDecimal("100.00"), 6, RoundingMode.HALF_UP)
-            );
-            BigDecimal baseNeta = totalIncluido.divide(divisor, 2, RoundingMode.HALF_UP);
-            BigDecimal impIncluido = totalIncluido.subtract(baseNeta).setScale(2, RoundingMode.HALF_UP);
-            return new CotizacionResponseDTO(
-                    cotizacion.subtotales(),
-                    cotizacion.items(),
-                    baseNeta,
-                    cotizacion.descuento(),
-                    baseNeta,
-                    cotizacion.porcentajeImpuesto(),
-                    impIncluido,
-                    totalIncluido
-            );
-        }
-        return cotizacion;
     }
 
     private BigDecimal validarYCalcularCambio(BigDecimal montoRecibidoParam, BigDecimal montoTotal) {

@@ -144,27 +144,46 @@ public class VentaCalculoServiceImpl implements VentaCalculoService {
             throw new ReglaNegocioException("El porcentaje de impuesto configurado no puede ser negativo");
         }
 
-        BigDecimal impuestos = BigDecimal.ZERO.setScale(ESCALA_MONETARIA, MODO_REDONDEO);
-        if (aplicaImpuesto && porcentajeImpuesto.compareTo(BigDecimal.ZERO) > 0) {
-            impuestos = baseGravable.multiply(porcentajeImpuesto)
-                    .divide(CIEN, ESCALA_MONETARIA, MODO_REDONDEO);
-        }
+        // Política fiscal unificada: IVA incluido en el precio publicado
+        BigDecimal porcentajeEfectivo = aplicaImpuesto ? porcentajeImpuesto : BigDecimal.ZERO.setScale(ESCALA_MONETARIA, MODO_REDONDEO);
+        DesgloseFiscal desglose = calcularDesgloseIvaIncluido(baseGravable, porcentajeEfectivo);
+        BigDecimal subtotalBase = descuento.compareTo(BigDecimal.ZERO) == 0
+                ? desglose.baseGravable()
+                : desglose.baseGravable().add(descuento).setScale(ESCALA_MONETARIA, MODO_REDONDEO);
 
-        BigDecimal totalNeto = baseGravable.add(impuestos)
-                .setScale(ESCALA_MONETARIA, MODO_REDONDEO);
-
-        log.debug("Cotización calculada: subtotal={}, descuento={}, baseGravable={}, impuesto%={}, impuestos={}, total={}",
-                subtotalGeneral, descuento, baseGravable, porcentajeImpuesto, impuestos, totalNeto);
+        log.debug("Cotización calculada (IVA incluido): subtotalBase={}, descuento={}, baseGravable={}, impuesto%={}, impuestos={}, total={}",
+                subtotalBase, descuento, desglose.baseGravable(), porcentajeImpuesto, desglose.impuestos(), desglose.totalNeto());
 
         return new CotizacionResponseDTO(
                 subtotalesCalculados,
                 itemsCalculados,
-                subtotalGeneral,
+                subtotalBase,
                 descuento,
-                baseGravable,
+                desglose.baseGravable(),
                 porcentajeImpuesto,
-                impuestos,
-                totalNeto
+                desglose.impuestos(),
+                desglose.totalNeto()
         );
     }
+
+    /**
+     * Desglosa un monto con IVA incluido en base gravable, impuestos y total neto.
+     */
+    public static DesgloseFiscal calcularDesgloseIvaIncluido(BigDecimal totalConImpuesto, BigDecimal porcentajeImpuesto) {
+        BigDecimal totalNeto = (totalConImpuesto != null ? totalConImpuesto : BigDecimal.ZERO)
+                .setScale(ESCALA_MONETARIA, MODO_REDONDEO);
+        if (totalNeto.compareTo(BigDecimal.ZERO) <= 0
+                || porcentajeImpuesto == null
+                || porcentajeImpuesto.compareTo(BigDecimal.ZERO) <= 0) {
+            return new DesgloseFiscal(totalNeto, BigDecimal.ZERO.setScale(ESCALA_MONETARIA, MODO_REDONDEO), totalNeto);
+        }
+        BigDecimal divisor = BigDecimal.ONE.add(
+                porcentajeImpuesto.divide(CIEN, 6, MODO_REDONDEO)
+        );
+        BigDecimal baseGravable = totalNeto.divide(divisor, ESCALA_MONETARIA, MODO_REDONDEO);
+        BigDecimal impuestos = totalNeto.subtract(baseGravable).setScale(ESCALA_MONETARIA, MODO_REDONDEO);
+        return new DesgloseFiscal(baseGravable, impuestos, totalNeto);
+    }
+
+    public record DesgloseFiscal(BigDecimal baseGravable, BigDecimal impuestos, BigDecimal totalNeto) {}
 }

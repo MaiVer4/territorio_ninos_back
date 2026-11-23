@@ -356,8 +356,12 @@ public class TiendaServiceImpl implements TiendaService {
             ));
         }
 
-        BigDecimal impuestos = subtotalAcumulado.multiply(porcentajeImpuesto).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-        BigDecimal total = subtotalAcumulado.add(impuestos).setScale(2, RoundingMode.HALF_UP);
+        // Política fiscal unificada: IVA incluido en el precio publicado del catálogo
+        VentaCalculoServiceImpl.DesgloseFiscal desglose =
+                VentaCalculoServiceImpl.calcularDesgloseIvaIncluido(subtotalAcumulado, porcentajeImpuesto);
+        BigDecimal baseGravable = desglose.baseGravable();
+        BigDecimal impuestos = desglose.impuestos();
+        BigDecimal total = desglose.totalNeto();
 
         // 5. Persistir la Venta Online
         Venta venta = Venta.builder()
@@ -365,7 +369,7 @@ public class TiendaServiceImpl implements TiendaService {
                 .turnoCaja(null) // Ventas online no pertenecen a un turno físico de caja
                 .canalVenta(CanalVenta.ONLINE)
                 .codigoOrden(codigoOrden)
-                .subtotal(subtotalAcumulado)
+                .subtotal(baseGravable)
                 .descuento(BigDecimal.ZERO)
                 .impuestos(impuestos)
                 .montoTotal(total)
@@ -471,7 +475,7 @@ public class TiendaServiceImpl implements TiendaService {
 
         // 7. Invalidar caché y enviar correo únicamente tras confirmar la transacción en BD
         final String nombreClienteCompleto = cliente.getNombres() + " " + cliente.getApellidos();
-        final BigDecimal subtotalFinal = subtotalAcumulado;
+        final BigDecimal subtotalFinal = baseGravable;
         final BigDecimal impuestosFinal = impuestos;
         final BigDecimal totalFinal = total;
         final MetodoPago metodoPagoFinal = request.metodoPago();
@@ -499,7 +503,7 @@ public class TiendaServiceImpl implements TiendaService {
                 cliente.getNumeroDocumento(),
                 nombreClienteCompleto,
                 correoSolicitud,
-                subtotalAcumulado,
+                baseGravable,
                 impuestos,
                 total,
                 request.metodoPago(),
