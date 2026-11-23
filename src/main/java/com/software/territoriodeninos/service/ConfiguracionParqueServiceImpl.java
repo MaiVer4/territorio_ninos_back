@@ -5,6 +5,7 @@ import com.software.territoriodeninos.entity.ConfiguracionParque;
 import com.software.territoriodeninos.repository.ConfiguracionParqueRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +19,12 @@ import java.math.RoundingMode;
 public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueService {
 
     private final ConfiguracionParqueRepository repository;
+    private OperacionWebSocketPublisher webSocketPublisher;
+
+    @Autowired(required = false)
+    public void setWebSocketPublisher(OperacionWebSocketPublisher webSocketPublisher) {
+        this.webSocketPublisher = webSocketPublisher;
+    }
 
     @Override
     public ConfiguracionParqueDTO obtenerConfiguracion() {
@@ -52,6 +59,9 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
 
         ConfiguracionParque guardada = repository.save(config);
         log.info("Configuración general del parque actualizada");
+        if (webSocketPublisher != null) {
+            webSocketPublisher.publicarConfiguracionActualizada();
+        }
         return mapToDTO(guardada);
     }
 

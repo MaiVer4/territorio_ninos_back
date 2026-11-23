@@ -26,6 +26,9 @@ class ConfiguracionParqueServiceTest {
     @Mock
     private ConfiguracionParqueRepository repository;
 
+    @Mock
+    private OperacionWebSocketPublisher webSocketPublisher;
+
     @InjectMocks
     private ConfiguracionParqueServiceImpl configuracionParqueService;
 
@@ -33,6 +36,7 @@ class ConfiguracionParqueServiceTest {
 
     @BeforeEach
     void setUp() {
+        configuracionParqueService.setWebSocketPublisher(webSocketPublisher);
         configuracionExistente = ConfiguracionParque.builder()
                 .id(1L)
                 .nombreParque("Territorio de Niños")
@@ -140,6 +144,7 @@ class ConfiguracionParqueServiceTest {
             assertTrue(resultado.getAplicaImpuesto());
             assertEquals(new BigDecimal("8.00"), resultado.getPorcentajeImpuesto());
             verify(repository, times(1)).save(configuracionExistente);
+            verify(webSocketPublisher, times(1)).publicarConfiguracionActualizada();
         }
 
         @Test

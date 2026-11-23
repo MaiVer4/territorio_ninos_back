@@ -119,6 +119,23 @@ public class OperacionWebSocketPublisher {
         difundir(atraccionId, evento);
     }
 
+    public void publicarConfiguracionActualizada() {
+        OperacionWebSocketEvent evento = OperacionWebSocketEvent.crear(
+                "CONFIGURACION_ACTUALIZADA",
+                null,
+                null,
+                "Configuración institucional y de facturación actualizada",
+                null,
+                null
+        );
+        try {
+            messagingTemplate.convertAndSend("/topic/admin/dashboard", evento);
+            log.debug("Evento WebSocket CONFIGURACION_ACTUALIZADA difundido a /topic/admin/dashboard");
+        } catch (Exception ex) {
+            log.warn("No se pudo difundir el evento WebSocket CONFIGURACION_ACTUALIZADA: {}", ex.getMessage());
+        }
+    }
+
     private void difundir(Long atraccionId, OperacionWebSocketEvent evento) {
         try {
             String destinoEstacion = "/topic/atraccion/" + atraccionId;
