@@ -6,15 +6,17 @@ import com.software.territoriodeninos.repository.ConfiguracionParqueRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 @Slf4j
 @Service
-@Transactional
 @RequiredArgsConstructor
 public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueService {
 
@@ -27,11 +29,13 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ConfiguracionParqueDTO obtenerConfiguracion() {
         return mapToDTO(obtenerOCrearConfiguracion());
     }
 
     @Override
+    @Transactional
     public ConfiguracionParqueDTO actualizarConfiguracion(ConfiguracionParqueDTO dto) {
         ConfiguracionParque config = obtenerOCrearConfiguracion();
 
@@ -48,7 +52,11 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
         config.setPoliticasSeguridad(dto.getPoliticasSeguridad());
         config.setAnchoPapelMm(dto.getAnchoPapelMm() != null ? dto.getAnchoPapelMm() : 80);
         config.setMensajePie(dto.getMensajePie());
-        config.setPieTicketLegal(dto.getPieTicketLegal() != null ? dto.getPieTicketLegal() : dto.getPoliticasSeguridad());
+        if (dto.getPieTicketLegal() != null && !dto.getPieTicketLegal().isBlank()) {
+            config.setPieTicketLegal(dto.getPieTicketLegal());
+        } else if (config.getPieTicketLegal() == null || config.getPieTicketLegal().isBlank()) {
+            config.setPieTicketLegal(dto.getPoliticasSeguridad());
+        }
         config.setTiempoGraciaGeneralSegundos(dto.getTiempoGraciaGeneralSegundos());
         if (dto.getAplicaImpuesto() != null) {
             config.setAplicaImpuesto(dto.getAplicaImpuesto());
@@ -59,10 +67,25 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
 
         ConfiguracionParque guardada = repository.save(config);
         log.info("Configuración general del parque actualizada");
-        if (webSocketPublisher != null) {
+        publicarConfiguracionDespuesDeCommit();
+        return mapToDTO(guardada);
+    }
+
+    private void publicarConfiguracionDespuesDeCommit() {
+        if (webSocketPublisher == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    webSocketPublisher.publicarConfiguracionActualizada();
+                }
+            });
+        } else {
             webSocketPublisher.publicarConfiguracionActualizada();
         }
-        return mapToDTO(guardada);
     }
 
     private ConfiguracionParque obtenerOCrearConfiguracion() {
@@ -93,9 +116,9 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
         ConfiguracionParque defaultConf = construirEntidadPorDefecto();
         try {
             return repository.save(defaultConf);
-        } catch (Exception ex) {
-            log.debug("Retornando configuración por defecto en memoria (contexto de solo lectura): {}", ex.getMessage());
-            return defaultConf;
+        } catch (DataAccessException ex) {
+            log.warn("No se pudo persistir configuración por defecto (se reintenta lectura o se retorna default en memoria): {}", ex.getMessage());
+            return repository.findFirstByOrderByIdAsc().orElse(defaultConf);
         }
     }
 

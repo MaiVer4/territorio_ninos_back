@@ -11,8 +11,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -184,6 +187,57 @@ class ConfiguracionParqueServiceTest {
             assertFalse(resultado.getAplicaImpuesto());
             assertEquals(new BigDecimal("0.00"), resultado.getPorcentajeImpuesto());
             verify(repository, times(2)).save(any(ConfiguracionParque.class));
+        }
+
+        @Test
+        @DisplayName("Debe preservar pieTicketLegal previo si el DTO lo envía nulo o en blanco")
+        void testActualizarConfiguracion_PreservaPieTicketLegalCuandoLlegaVacio() {
+            ConfiguracionParqueDTO actualizacionDTO = ConfiguracionParqueDTO.builder()
+                    .nombreComercial("Territorio Nuevo")
+                    .politicasSeguridad("Normas actualizadas de seguridad")
+                    .pieTicketLegal("   ")
+                    .tiempoGraciaGeneralSegundos(60)
+                    .aplicaImpuesto(true)
+                    .porcentajeImpuesto(new BigDecimal("19.00"))
+                    .build();
+
+            when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configuracionExistente));
+            when(repository.save(any(ConfiguracionParque.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            ConfiguracionParqueDTO resultado = configuracionParqueService.actualizarConfiguracion(actualizacionDTO);
+
+            assertEquals("Boleto válido únicamente para el día de emisión.", resultado.getPieTicketLegal());
+            assertEquals("Normas actualizadas de seguridad", resultado.getPoliticasSeguridad());
+        }
+
+        @Test
+        @DisplayName("Debe diferir el broadcast WebSocket hasta afterCommit cuando hay transacción activa")
+        void testActualizarConfiguracion_DifundeWebSocketSoloDespuesDeCommit() {
+            ConfiguracionParqueDTO dto = ConfiguracionParqueDTO.builder()
+                    .nombreComercial("Territorio de Niños")
+                    .tiempoGraciaGeneralSegundos(60)
+                    .aplicaImpuesto(true)
+                    .porcentajeImpuesto(new BigDecimal("19.00"))
+                    .build();
+
+            when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configuracionExistente));
+            when(repository.save(any(ConfiguracionParque.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            TransactionSynchronizationManager.initSynchronization();
+            TransactionSynchronizationManager.setActualTransactionActive(true);
+            try {
+                configuracionParqueService.actualizarConfiguracion(dto);
+
+                verify(webSocketPublisher, never()).publicarConfiguracionActualizada();
+                List<TransactionSynchronization> syncs = TransactionSynchronizationManager.getSynchronizations();
+                assertEquals(1, syncs.size());
+
+                syncs.get(0).afterCommit();
+                verify(webSocketPublisher, times(1)).publicarConfiguracionActualizada();
+            } finally {
+                TransactionSynchronizationManager.setActualTransactionActive(false);
+                TransactionSynchronizationManager.clearSynchronization();
+            }
         }
     }
 }
