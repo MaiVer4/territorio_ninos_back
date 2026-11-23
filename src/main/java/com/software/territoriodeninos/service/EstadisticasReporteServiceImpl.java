@@ -249,10 +249,31 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
                     .build());
         }
 
+        // Evolución mensual real agrupada en semanas del mes (días 1-7, 8-14, 15-21, 22-fin)
+        BigDecimal[] montosSemana = new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
+        long[] conteosSemana = new long[]{0L, 0L, 0L, 0L};
+        for (Venta venta : ventas) {
+            if (!esVentaValida(venta)) continue;
+            int diaMes = venta.getFechaVenta().getDayOfMonth();
+            int idxSemana = Math.min(3, (diaMes - 1) / 7);
+            BigDecimal monto = venta.getMontoTotal() != null ? venta.getMontoTotal() : BigDecimal.ZERO;
+            montosSemana[idxSemana] = montosSemana[idxSemana].add(monto);
+            conteosSemana[idxSemana]++;
+        }
+        List<ReporteGraficosDTO.EvolucionMensualDTO> evolucionMensual = new ArrayList<>();
+        for (int s = 0; s < 4; s++) {
+            evolucionMensual.add(ReporteGraficosDTO.EvolucionMensualDTO.builder()
+                    .etiquetaSemana("Sem " + (s + 1))
+                    .ingresosCop(montosSemana[s])
+                    .afluencia(conteosSemana[s])
+                    .build());
+        }
+
         return ReporteGraficosDTO.builder()
                 .ventasPorHora(ventasPorHora)
                 .evolucionSemanal(evolucion)
                 .distribucionMetodosPago(metodos)
+                .evolucionMensual(evolucionMensual)
                 .build();
     }
 

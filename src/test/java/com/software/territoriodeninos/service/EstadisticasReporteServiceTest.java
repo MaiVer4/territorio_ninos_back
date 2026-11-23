@@ -122,4 +122,37 @@ class EstadisticasReporteServiceTest {
         assertThat(grafico.dataset().puntos()).hasSize(7);
         assertThat(grafico.totalAcumulado()).isEqualTo(80000.0);
     }
+
+    @Test
+    @DisplayName("obtenerDatosGraficos - Calcula evolucionMensual real por semanas del mes sin pesos fabricados")
+    void testObtenerDatosGraficos_EvolucionMensualReal() {
+        LocalDate hoy = LocalDate.now();
+        Venta vSem1 = Venta.builder()
+                .id(1L)
+                .fechaVenta(hoy.withDayOfMonth(2).atTime(10, 0))
+                .montoTotal(new BigDecimal("45000.00"))
+                .estadoVenta(EstadoVenta.PAGADO)
+                .build();
+        Venta vSem3 = Venta.builder()
+                .id(2L)
+                .fechaVenta(hoy.withDayOfMonth(Math.min(18, hoy.lengthOfMonth())).atTime(14, 0))
+                .montoTotal(new BigDecimal("30000.00"))
+                .estadoVenta(EstadoVenta.COMPLETADA)
+                .build();
+
+        when(ventaRepository.findByFechaVentaBetweenOrderByFechaVentaDesc(any(), any()))
+                .thenReturn(List.of(vSem1, vSem3));
+        when(ventaRepository.sumVentasPorMetodoPago(any(), any()))
+                .thenReturn(List.of());
+
+        var graficos = estadisticasReporteService.obtenerDatosGraficos("ESTE_MES", null, null);
+
+        assertThat(graficos.evolucionMensual()).hasSize(4);
+        assertThat(graficos.evolucionMensual().get(0).etiquetaSemana()).isEqualTo("Sem 1");
+        assertThat(graficos.evolucionMensual().get(0).ingresosCop()).isEqualByComparingTo("45000.00");
+        assertThat(graficos.evolucionMensual().get(0).afluencia()).isEqualTo(1L);
+        assertThat(graficos.evolucionMensual().get(1).ingresosCop()).isEqualByComparingTo("0");
+        assertThat(graficos.evolucionMensual().get(2).ingresosCop()).isEqualByComparingTo("30000.00");
+        assertThat(graficos.evolucionMensual().get(3).ingresosCop()).isEqualByComparingTo("0");
+    }
 }
