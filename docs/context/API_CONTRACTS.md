@@ -1,5 +1,5 @@
 # Contratos de API REST, Seguridad y WebSocket
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-20 (commit 38e2ee0).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-23 (commit 7a74796).
 
 ## 1. Configuración Global, Seguridad y Errores
 - **Context Path del Servidor:** `/territorioninos` (`server.port=8080`). Todas las rutas de controladores empiezan con `/api/...`, por lo que la URL completa en local es `http://localhost:8080/territorioninos/api/...`.
@@ -28,7 +28,7 @@
   - Tópicos emitidos por `OperacionWebSocketPublisher`:
     - `/topic/atraccion/{atraccionId}`, `/topic/operacion/dashboard` y `/topic/admin/dashboard`
   - Payload: `OperacionWebSocketEvent { tipo, atraccionId, sesionId, mensaje, sesion: SesionJuegoResponseDTO, colaActualizada: ColaAtraccionResponseDTO, timestamp }`
-  - Valores de `tipo`: `NUEVO_INGRESO`, `PAUSA`, `REANUDACION`, `PAUSA_GENERAL`, `ALERTA_PRE_EXPIRACION`, `COLA_ACTUALIZADA`, `TIEMPO_EXPIRADO`, `SESION_FINALIZADA`.
+  - Valores de `tipo`: `NUEVO_INGRESO`, `PAUSA`, `REANUDACION`, `PAUSA_GENERAL`, `ALERTA_PRE_EXPIRACION`, `COLA_ACTUALIZADA`, `TIEMPO_EXPIRADO`, `SESION_FINALIZADA`, `ESTADO_ATRACCION_CAMBIADO`, `CONFIGURACION_ACTUALIZADA`.
 
 ---
 

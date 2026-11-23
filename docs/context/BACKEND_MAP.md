@@ -1,5 +1,5 @@
 # Mapa de Arquitectura y Servicios del Backend
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-11-20 (commit 38e2ee0).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-11-23 (commit 7a74796).
 
 ## 1. Stack, Convenciones y Reglas de Arquitectura
 - **Stack:** Java 21, Spring Boot `4.0.6`, Spring Security + JWT (`jjwt`), Spring Data JPA (Hibernate), Flyway, WebSocket STOMP, ZXing (QR), OpenPDF / CSV, Lombok `1.18.38`.
@@ -54,6 +54,7 @@
 | `AuditoriaOperacionServiceImpl` | `registrarTransicionTicket`, `consultarTimelinePorCriterio`, `consultarIncidentes` | Bitácora inmutable de cambios de estado de boletas (`auditoria_tickets`) y consulta de pausas/incidentes. | `AuditoriaTicketRepository`, `LogIncidentePausaRepository`, `TicketRepository` |
 | `ReporteAtraccionServiceImpl` | `crear`, `listar`, `obtenerPorId`, `actualizarEstado` | Gestión de reportes de novedades en atracciones; impide reactivar (`ConflictoException`) si existen otros reportes abiertos (`countByAtraccionIdAndEstadoNotAndIdNot`). | `ReporteAtraccionRepository`, `AtraccionRepository`, `AtraccionService`, `AuthenticatedUserProvider` |
 | `TiendaServiceImpl` | `obtenerCatalogoPublico`, `procesarCompraOnline`, `consultarBoletosActivos` | Compras online públicas: catálogo batch solo `ACTIVO` con IVA real, honeypot, validación estricta de tarifas/métodos online sin sobrescribir PII existente, consulta 2FA (`documento` + `correo`/`codigoOrden`) y correo `@Async` en `afterCommit`. | `AtraccionRepository`, `TarifaTiempoRepository`, `TarifaEventoRepository`, `ClienteRepository`, `MenorRepository`, `VentaRepository`, `TicketRepository`, `ConfiguracionParqueRepository`, `AuditoriaTicketRepository`, `EstimadorIngresoService`, `EmailService` |
+| `ConfiguracionParqueServiceImpl` | `obtenerConfiguracion`, `actualizarConfiguracion` | Lectura y actualización de datos fiscales/IVA/impresión del parque; difunde evento WS `CONFIGURACION_ACTUALIZADA` vía `OperacionWebSocketPublisher`. | `ConfiguracionParqueRepository`, `OperacionWebSocketPublisher` |
 | `EmailServiceImpl` | `enviarCorreoRecuperacion`, `enviarBoletasCompraOnline` | Envío `@Async` (`@EnableAsync`) y resiliente de correos SMTP para restablecimiento de contraseña y confirmación de compra online con desglose de boletas. | `JavaMailSender` |
 
 ---
