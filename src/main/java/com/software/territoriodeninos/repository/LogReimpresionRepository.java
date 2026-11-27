@@ -14,8 +14,4 @@ import java.util.UUID;
 @Repository
 public interface LogReimpresionRepository extends JpaRepository<LogReimpresion, Long> {
 
-    @EntityGraph(attributePaths = {"ticket", "usuario"})
-    List<LogReimpresion> findByTicketUuidCodigoOrderByFechaReimpresionDesc(UUID ticketUuid);
-
-    long countByTicketUuidCodigo(UUID ticketUuid);
 }

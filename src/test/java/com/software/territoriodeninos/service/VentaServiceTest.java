@@ -115,6 +115,8 @@ class VentaServiceTest {
                 .tarifaMinuto(new BigDecimal("1000.00"))
                 .capacidadMaxima(30)
                 .build();
+
+        lenient().when(turnoCajaRepository.acumularEfectivoSiAbierto(anyLong(), any(BigDecimal.class))).thenReturn(1);
     }
 
     @Test
@@ -183,7 +185,8 @@ class VentaServiceTest {
 
         // Verificar que el balance del turno de caja se actualizó: 50000 + 30000 = 80000
         assertEquals(new BigDecimal("80000.00"), turnoCajaMock.getVentasEfectivoSistema());
-        verify(turnoCajaRepository).save(turnoCajaMock);
+        verify(turnoCajaRepository).acumularEfectivoSiAbierto(5L, new BigDecimal("30000.00"));
+        verify(turnoCajaRepository, never()).save(any(TurnoCaja.class));
         verify(ventaRepository).save(any(Venta.class));
         verify(ticketRepository).saveAll(anyList());
         verify(atraccionService).invalidarCacheCatalogo();
@@ -419,14 +422,15 @@ class VentaServiceTest {
     @Test
     @DisplayName("Aforo: Múltiples ítems de MINUTO_BASE acumulan y validan capacidad agrupada por atracción")
     void testProcesarVenta_MultiplesMinutoBase_ValidaCapacidadAcumulada() {
+        atraccionMock.setDuracionMinutosBase(15);
         DetalleVentaRequestDTO item1 = new DetalleVentaRequestDTO(
-                20L, null, TipoTarifa.MINUTO_BASE, null, null, 2, new BigDecimal("1000.00"), new BigDecimal("2000.00")
+                20L, null, TipoTarifa.MINUTO_BASE, null, null, 2, new BigDecimal("15000.00"), new BigDecimal("30000.00")
         );
         DetalleVentaRequestDTO item2 = new DetalleVentaRequestDTO(
-                20L, null, TipoTarifa.MINUTO_BASE, null, null, 3, new BigDecimal("1000.00"), new BigDecimal("3000.00")
+                20L, null, TipoTarifa.MINUTO_BASE, null, null, 3, new BigDecimal("15000.00"), new BigDecimal("45000.00")
         );
         VentaProcesarRequestDTO request = new VentaProcesarRequestDTO(
-                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("10000.00"), BigDecimal.ZERO, null, List.of(item1, item2)
+                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("80000.00"), BigDecimal.ZERO, null, List.of(item1, item2)
         );
 
         when(clienteRepository.findById(1L)).thenReturn(Optional.of(clienteMock));
@@ -434,14 +438,14 @@ class VentaServiceTest {
         when(atraccionRepository.findById(20L)).thenReturn(Optional.of(atraccionMock));
 
         CotizacionResponseDTO cotizacionMock = new CotizacionResponseDTO(
-                List.of(new BigDecimal("2000.00"), new BigDecimal("3000.00")),
+                List.of(new BigDecimal("30000.00"), new BigDecimal("45000.00")),
                 List.of(),
-                new BigDecimal("5000.00"),
+                new BigDecimal("75000.00"),
                 BigDecimal.ZERO,
-                new BigDecimal("5000.00"),
+                new BigDecimal("75000.00"),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
-                new BigDecimal("5000.00")
+                new BigDecimal("75000.00")
         );
         when(ventaCalculoService.cotizarVenta(any(CotizacionRequestDTO.class))).thenReturn(cotizacionMock);
         when(ventaRepository.save(any(Venta.class))).thenAnswer(i -> {
@@ -461,14 +465,15 @@ class VentaServiceTest {
     @Test
     @DisplayName("V-06: Aforo multitarifa: Ítems mixtos (MINUTO_BASE + TIEMPO) acumulan aforo en la misma atracción")
     void testProcesarVenta_TarifasMixtas_ValidaCapacidadAcumulada() {
+        atraccionMock.setDuracionMinutosBase(15);
         DetalleVentaRequestDTO itemMinuto = new DetalleVentaRequestDTO(
-                20L, null, TipoTarifa.MINUTO_BASE, null, null, 2, new BigDecimal("1000.00"), new BigDecimal("2000.00")
+                20L, null, TipoTarifa.MINUTO_BASE, null, null, 2, new BigDecimal("15000.00"), new BigDecimal("30000.00")
         );
         DetalleVentaRequestDTO itemTiempo = new DetalleVentaRequestDTO(
                 20L, null, TipoTarifa.TIEMPO, 101L, null, 3, new BigDecimal("5000.00"), new BigDecimal("15000.00")
         );
         VentaProcesarRequestDTO request = new VentaProcesarRequestDTO(
-                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("20000.00"), BigDecimal.ZERO, null, List.of(itemMinuto, itemTiempo)
+                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("50000.00"), BigDecimal.ZERO, null, List.of(itemMinuto, itemTiempo)
         );
 
         when(clienteRepository.findById(1L)).thenReturn(Optional.of(clienteMock));
@@ -476,14 +481,14 @@ class VentaServiceTest {
         when(atraccionRepository.findById(20L)).thenReturn(Optional.of(atraccionMock));
 
         CotizacionResponseDTO cotizacionMock = new CotizacionResponseDTO(
-                List.of(new BigDecimal("2000.00"), new BigDecimal("15000.00")),
+                List.of(new BigDecimal("30000.00"), new BigDecimal("15000.00")),
                 List.of(),
-                new BigDecimal("17000.00"),
+                new BigDecimal("45000.00"),
                 BigDecimal.ZERO,
-                new BigDecimal("17000.00"),
+                new BigDecimal("45000.00"),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
-                new BigDecimal("17000.00")
+                new BigDecimal("45000.00")
         );
         when(ventaCalculoService.cotizarVenta(any(CotizacionRequestDTO.class))).thenReturn(cotizacionMock);
         when(ventaRepository.save(any(Venta.class))).thenAnswer(i -> {
@@ -503,10 +508,10 @@ class VentaServiceTest {
     @DisplayName("V-07: Descuento manual por cajero no administrador es rechazado")
     void testProcesarVenta_DescuentoManualSinRolAdmin_LanzaReglaNegocioException() {
         DetalleVentaRequestDTO item = new DetalleVentaRequestDTO(
-                20L, null, TipoTarifa.MINUTO_BASE, null, null, 1, new BigDecimal("1000.00"), new BigDecimal("1000.00")
+                20L, null, TipoTarifa.MINUTO_BASE, null, null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00")
         );
         VentaProcesarRequestDTO request = new VentaProcesarRequestDTO(
-                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("1000.00"), new BigDecimal("500.00"), null, List.of(item)
+                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("15000.00"), new BigDecimal("500.00"), null, List.of(item)
         );
 
         // authentication con rol TAQUILLERO
@@ -550,5 +555,114 @@ class VentaServiceTest {
         assertEquals(123L, dto.id());
         assertNull(dto.turnoCajaId());
         assertEquals(new BigDecimal("15000.00"), dto.montoTotal());
+    }
+
+    @Test
+    @DisplayName("obtenerVentaPorId - Bloquea IDOR cuando un TAQUILLERO consulta venta de turno ajeno o venta ONLINE")
+    void testObtenerVentaPorId_TaquilleroAjeno_LanzaAccessDenied() {
+        TurnoCaja turnoAjeno = TurnoCaja.builder().id(99L).usuarioId(999L).estado(EstadoTurnoCaja.ABIERTO).build();
+        Venta ventaAjena = Venta.builder().id(500L).cliente(clienteMock).turnoCaja(turnoAjeno).build();
+        when(ventaRepository.findById(500L)).thenReturn(Optional.of(ventaAjena));
+
+        Authentication authTaquillero = mock(Authentication.class);
+        when(authTaquillero.isAuthenticated()).thenReturn(true);
+        when(authTaquillero.getPrincipal()).thenReturn("cajero@test.com");
+        when(authTaquillero.getName()).thenReturn("cajero@test.com");
+        Rol rolTaq = Rol.builder().nombre(com.software.territoriodeninos.util.NombreRol.TAQUILLERO).build();
+        Usuario cajero = Usuario.builder().id(10L).correo("cajero@test.com").rol(rolTaq).build();
+        when(usuarioRepository.findByCorreo("cajero@test.com")).thenReturn(Optional.of(cajero));
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> ventaService.obtenerVentaPorId(500L, authTaquillero));
+    }
+
+    @Test
+    @DisplayName("procesarVenta - Lanza TurnoConflictoException si el turno se cerró concurrentemente al acumular efectivo")
+    void testProcesarVenta_TurnoCerradoConcurrentemente_LanzaTurnoConflictoException() {
+        DetalleVentaRequestDTO itemDTO = new DetalleVentaRequestDTO(
+                20L, 10L, TipoTarifa.TIEMPO, 100L, null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00")
+        );
+        VentaProcesarRequestDTO request = new VentaProcesarRequestDTO(
+                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("20000.00"), BigDecimal.ZERO, "Venta concurrente", List.of(itemDTO)
+        );
+
+        when(clienteRepository.findById(1L)).thenReturn(Optional.of(clienteMock));
+        when(turnoCajaRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(turnoCajaMock));
+        when(atraccionRepository.findById(20L)).thenReturn(Optional.of(atraccionMock));
+        when(menorRepository.findById(10L)).thenReturn(Optional.of(menorMock));
+        when(ventaCalculoService.cotizarVenta(any(CotizacionRequestDTO.class))).thenReturn(new CotizacionResponseDTO(
+                List.of(new BigDecimal("15000.00")), List.of(),
+                new BigDecimal("15000.00"), BigDecimal.ZERO, new BigDecimal("15000.00"),
+                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("15000.00")
+        ));
+        when(ventaRepository.save(any(Venta.class))).thenAnswer(inv -> {
+            Venta v = inv.getArgument(0);
+            v.setId(999L);
+            return v;
+        });
+        when(uuidGeneratorService.generarUuidsUnicos(1)).thenReturn(List.of(UUID.randomUUID()));
+        when(ticketRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+        when(turnoCajaRepository.acumularEfectivoSiAbierto(5L, new BigDecimal("15000.00"))).thenReturn(0);
+
+        assertThrows(com.software.territoriodeninos.exception.TurnoConflictoException.class,
+                () -> ventaService.procesarVenta(request, authentication));
+    }
+
+    @Test
+    @DisplayName("procesarVenta - Rechaza cuando no hay usuario autenticado ni turnoCajaId explícito")
+    void testProcesarVenta_SinUsuarioNiTurno_LanzaAccessDenied() {
+        DetalleVentaRequestDTO itemDTO = new DetalleVentaRequestDTO(
+                20L, 10L, TipoTarifa.TIEMPO, 100L, null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00")
+        );
+        VentaProcesarRequestDTO request = new VentaProcesarRequestDTO(
+                1L, null, MetodoPago.EFECTIVO, new BigDecimal("20000.00"), BigDecimal.ZERO, "Sin turno", List.of(itemDTO)
+        );
+        when(clienteRepository.findById(1L)).thenReturn(Optional.of(clienteMock));
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> ventaService.procesarVenta(request, null));
+    }
+
+    @Test
+    @DisplayName("procesarVenta - Rechaza MetodoPago.MIXTO, UUIDs duplicados en la solicitud y edad fuera de rango")
+    void testProcesarVenta_RechazaMixtoUuidDuplicadoYEdadInvalida() {
+        DetalleVentaRequestDTO item = new DetalleVentaRequestDTO(
+                20L, 10L, TipoTarifa.TIEMPO, 100L, null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00")
+        );
+        VentaProcesarRequestDTO reqMixto = new VentaProcesarRequestDTO(
+                1L, 5L, MetodoPago.MIXTO, new BigDecimal("15000.00"), BigDecimal.ZERO, null, List.of(item)
+        );
+        assertThrows(ReglaNegocioException.class, () -> ventaService.procesarVenta(reqMixto, authentication));
+
+        String mismoUuid = UUID.randomUUID().toString();
+        DetalleVentaRequestDTO itemDup1 = new DetalleVentaRequestDTO(
+                20L, null, TipoTarifa.TIEMPO, 100L, null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00"),
+                mismoUuid, null, null, null
+        );
+        DetalleVentaRequestDTO itemDup2 = new DetalleVentaRequestDTO(
+                20L, null, TipoTarifa.TIEMPO, 100L, null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00"),
+                mismoUuid, null, null, null
+        );
+        VentaProcesarRequestDTO reqDup = new VentaProcesarRequestDTO(
+                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("30000.00"), BigDecimal.ZERO, null, List.of(itemDup1, itemDup2)
+        );
+        when(clienteRepository.findById(1L)).thenReturn(Optional.of(clienteMock));
+        when(turnoCajaRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(turnoCajaMock));
+        when(atraccionRepository.findById(20L)).thenReturn(Optional.of(atraccionMock));
+
+        assertThrows(ReglaNegocioException.class, () -> ventaService.procesarVenta(reqDup, authentication));
+
+        atraccionMock.setEdadMinima(4);
+        atraccionMock.setEdadMaxima(10);
+        menorMock.setEdad(2);
+        DetalleVentaRequestDTO itemEdadInvalida = new DetalleVentaRequestDTO(
+                20L, 10L, TipoTarifa.TIEMPO, 100L, null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00")
+        );
+        VentaProcesarRequestDTO reqEdad = new VentaProcesarRequestDTO(
+                1L, 5L, MetodoPago.EFECTIVO, new BigDecimal("15000.00"), BigDecimal.ZERO, null, List.of(itemEdadInvalida)
+        );
+        when(menorRepository.findById(10L)).thenReturn(Optional.of(menorMock));
+
+        assertThrows(ReglaNegocioException.class, () -> ventaService.procesarVenta(reqEdad, authentication));
     }
 }

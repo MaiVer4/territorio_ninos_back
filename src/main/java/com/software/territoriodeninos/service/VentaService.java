@@ -26,9 +26,11 @@ public interface VentaService {
         return procesarVenta(request, null);
     }
 
-    VentaResponseDTO obtenerVentaPorId(Long id);
+    VentaResponseDTO obtenerVentaPorId(Long id, Authentication auth);
 
-    List<VentaResponseDTO> obtenerVentasPorTurno(Long turnoCajaId);
+    default VentaResponseDTO obtenerVentaPorId(Long id) {
+        return obtenerVentaPorId(id, null);
+    }
 
     List<VentaResponseDTO> listarVentasPorTurno(Long turnoId, Authentication auth);
 }

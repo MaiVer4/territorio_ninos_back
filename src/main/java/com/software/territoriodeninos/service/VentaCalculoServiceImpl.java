@@ -146,13 +146,12 @@ public class VentaCalculoServiceImpl implements VentaCalculoService {
 
         // Política fiscal unificada: IVA incluido en el precio publicado
         BigDecimal porcentajeEfectivo = aplicaImpuesto ? porcentajeImpuesto : BigDecimal.ZERO.setScale(ESCALA_MONETARIA, MODO_REDONDEO);
+        DesgloseFiscal desgloseBruto = calcularDesgloseIvaIncluido(subtotalGeneral, porcentajeEfectivo);
         DesgloseFiscal desglose = calcularDesgloseIvaIncluido(baseGravable, porcentajeEfectivo);
-        BigDecimal subtotalBase = descuento.compareTo(BigDecimal.ZERO) == 0
-                ? desglose.baseGravable()
-                : desglose.baseGravable().add(descuento).setScale(ESCALA_MONETARIA, MODO_REDONDEO);
+        BigDecimal subtotalBase = desgloseBruto.baseGravable();
 
         log.debug("Cotización calculada (IVA incluido): subtotalBase={}, descuento={}, baseGravable={}, impuesto%={}, impuestos={}, total={}",
-                subtotalBase, descuento, desglose.baseGravable(), porcentajeImpuesto, desglose.impuestos(), desglose.totalNeto());
+                subtotalBase, descuento, desglose.baseGravable(), porcentajeEfectivo, desglose.impuestos(), desglose.totalNeto());
 
         return new CotizacionResponseDTO(
                 subtotalesCalculados,
@@ -160,7 +159,7 @@ public class VentaCalculoServiceImpl implements VentaCalculoService {
                 subtotalBase,
                 descuento,
                 desglose.baseGravable(),
-                porcentajeImpuesto,
+                porcentajeEfectivo,
                 desglose.impuestos(),
                 desglose.totalNeto()
         );

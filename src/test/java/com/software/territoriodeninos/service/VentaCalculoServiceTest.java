@@ -235,7 +235,8 @@ class VentaCalculoServiceTest {
         @DisplayName("Debe restar descuento y desglosar IVA incluido sobre el monto neto resultante")
         void testDescuento_Valido() {
             // Arrange: total 100000.00, descuento 20000.00 -> total con descuento 80000.00
-            // Base gravable: 80000 / 1.19 = 67226.89, IVA: 12773.11, subtotal pre-descuento base: 87226.89
+            // Subtotal base (sin IVA): 100000 / 1.19 = 84033.61
+            // Base gravable: 80000 / 1.19 = 67226.89, IVA: 12773.11
             when(configuracionParqueRepository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configuracionConIva));
 
             ItemCotizacionDTO item = new ItemCotizacionDTO(
@@ -248,7 +249,7 @@ class VentaCalculoServiceTest {
 
             // Assert
             assertNotNull(response);
-            assertEquals(new BigDecimal("87226.89"), response.subtotal());
+            assertEquals(new BigDecimal("84033.61"), response.subtotal());
             assertEquals(new BigDecimal("20000.00"), response.descuento());
             assertEquals(new BigDecimal("67226.89"), response.baseGravable());
             assertEquals(new BigDecimal("12773.11"), response.impuestos());
@@ -271,11 +272,33 @@ class VentaCalculoServiceTest {
 
             // Assert
             assertNotNull(response);
-            assertEquals(new BigDecimal("25000.00"), response.subtotal());
+            assertEquals(new BigDecimal("21008.40"), response.subtotal());
             assertEquals(new BigDecimal("25000.00"), response.descuento());
             assertEquals(new BigDecimal("0.00"), response.baseGravable());
             assertEquals(new BigDecimal("0.00"), response.impuestos());
             assertEquals(new BigDecimal("0.00"), response.totalNeto());
+        }
+
+        @Test
+        @DisplayName("Debe retornar porcentajeImpuesto 0.00 cuando aplicaImpuesto es false aunque haya tasa configurada")
+        void testImpuestoInactivo_RetornaPorcentajeEfectivoCero() {
+            ConfiguracionParque configDesactivado = ConfiguracionParque.builder()
+                    .aplicaImpuesto(false)
+                    .porcentajeImpuesto(new BigDecimal("19.00"))
+                    .build();
+            when(configuracionParqueRepository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configDesactivado));
+
+            CotizacionRequestDTO request = new CotizacionRequestDTO(
+                    List.of(new ItemCotizacionDTO(null, null, null, "Entrada", 1, new BigDecimal("15000.00"))),
+                    null,
+                    BigDecimal.ZERO
+            );
+
+            CotizacionResponseDTO response = ventaCalculoService.cotizarVenta(request);
+
+            assertEquals(new BigDecimal("0.00"), response.porcentajeImpuesto());
+            assertEquals(new BigDecimal("0.00"), response.impuestos());
+            assertEquals(new BigDecimal("15000.00"), response.totalNeto());
         }
 
         @Test
@@ -308,7 +331,7 @@ class VentaCalculoServiceTest {
         @Test
         @DisplayName("Debe cotizar correctamente con IVA incluido a partir de una lista directa de subtotales")
         void testSubtotalesDirectos_Exito() {
-            // Arrange: subtotales [100.00, 200.50], descuento 50.00 -> total con descuento 250.50
+            // Arrange: subtotales [100.00, 200.50] = 300.50 (subtotal base sin IVA = 300.50 / 1.19 = 252.52), descuento 50.00 -> total con descuento 250.50
             // Base gravable: 250.50 / 1.19 = 210.50, IVA: 40.00, Total neto: 250.50
             when(configuracionParqueRepository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configuracionConIva));
 
@@ -323,7 +346,7 @@ class VentaCalculoServiceTest {
 
             // Assert
             assertNotNull(response);
-            assertEquals(new BigDecimal("260.50"), response.subtotal());
+            assertEquals(new BigDecimal("252.52"), response.subtotal());
             assertEquals(new BigDecimal("50.00"), response.descuento());
             assertEquals(new BigDecimal("210.50"), response.baseGravable());
             assertEquals(new BigDecimal("40.00"), response.impuestos());

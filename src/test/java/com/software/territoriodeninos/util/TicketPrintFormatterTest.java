@@ -190,4 +190,23 @@ class TicketPrintFormatterTest {
 
         assertThat(payload).doesNotContain(TicketPrintFormatter.MARCA_REIMPRESION);
     }
+
+    @Test
+    @DisplayName("Seguridad ESC/POS: Debe sanitizar secuencias ESC/GS inyectadas en campos dinámicos")
+    void formatear_debeSanitizarSecuenciasEscPosEnCamposDinamicos() {
+        TicketPrintDataDTO ticketInyeccion = TicketPrintDataDTO.builder()
+                .uuidTicket(testUuid)
+                .nombreAtraccion("Piscina\u001BV\u0042\u0000Atracción")
+                .nombreMenor("Juan\u001D@\u007FPérez")
+                .tiempoOModalidad("30\nmin")
+                .precioUnitario(new BigDecimal("15000.00"))
+                .fechaEmision(LocalDateTime.of(2026, 11, 2, 14, 30, 0))
+                .build();
+
+        String payload = formatter.formatear(ticketInyeccion, testConfig);
+
+        assertThat(payload).contains("PiscinaVBAtracción");
+        assertThat(payload).contains("Juan@Pérez");
+        assertThat(payload).contains("30min");
+    }
 }

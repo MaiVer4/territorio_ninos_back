@@ -26,5 +26,4 @@ public interface TarifaTiempoRepository extends JpaRepository<TarifaTiempo, Long
     List<TarifaTiempo> findByAtraccionIdInAndActivoTrueOrderByDuracionMinutosAsc(Collection<Long> atraccionIds);
 
     boolean existsByAtraccionIdAndDuracionMinutos(Long atraccionId, Integer duracionMinutos);
-    Optional<TarifaTiempo> findByAtraccionIdAndDuracionMinutos(Long atraccionId, Integer duracionMinutos);
 }

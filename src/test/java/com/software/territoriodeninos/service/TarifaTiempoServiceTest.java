@@ -6,6 +6,7 @@ import com.software.territoriodeninos.entity.Atraccion;
 import com.software.territoriodeninos.entity.TarifaTiempo;
 import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
+import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.AtraccionRepository;
 import com.software.territoriodeninos.repository.TarifaTiempoRepository;
 import com.software.territoriodeninos.util.EstadoAtraccion;
@@ -85,7 +86,7 @@ class TarifaTiempoServiceTest {
         TarifaTiempoRequestDTO requestInvalido = new TarifaTiempoRequestDTO(1L, 15, BigDecimal.ZERO, true);
         when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionMock));
 
-        assertThrows(IllegalArgumentException.class, () -> tarifaTiempoService.crear(requestInvalido));
+        assertThrows(ReglaNegocioException.class, () -> tarifaTiempoService.crear(requestInvalido));
         verify(tarifaTiempoRepository, never()).save(any(TarifaTiempo.class));
     }
 
@@ -95,7 +96,7 @@ class TarifaTiempoServiceTest {
         TarifaTiempoRequestDTO requestInvalido = new TarifaTiempoRequestDTO(1L, 0, new BigDecimal("5000"), true);
         when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionMock));
 
-        assertThrows(IllegalArgumentException.class, () -> tarifaTiempoService.crear(requestInvalido));
+        assertThrows(ReglaNegocioException.class, () -> tarifaTiempoService.crear(requestInvalido));
         verify(tarifaTiempoRepository, never()).save(any(TarifaTiempo.class));
     }
 
@@ -146,12 +147,14 @@ class TarifaTiempoServiceTest {
     }
 
     @Test
-    @DisplayName("HU-08: Eliminar tarifa exitosamente")
+    @DisplayName("HU-08: Eliminar tarifa desactiva lógicamente para preservar integridad histórica")
     void eliminar_Exito() {
         when(tarifaTiempoRepository.findById(10L)).thenReturn(Optional.of(tarifaMock));
 
         tarifaTiempoService.eliminar(10L);
 
-        verify(tarifaTiempoRepository).delete(tarifaMock);
+        assertFalse(tarifaMock.getActivo());
+        verify(tarifaTiempoRepository).save(tarifaMock);
+        verify(tarifaTiempoRepository, never()).delete(any());
     }
 }

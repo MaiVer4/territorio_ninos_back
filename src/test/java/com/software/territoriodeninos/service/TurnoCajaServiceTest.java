@@ -409,7 +409,7 @@ class TurnoCajaServiceTest {
                 .estado(EstadoTurnoCaja.ABIERTO)
                 .build();
 
-        when(turnoCajaRepository.findByFechaAperturaBetweenOrderByFechaAperturaDesc(any(), any()))
+        when(turnoCajaRepository.findByFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(any(), any()))
                 .thenReturn(List.of(t1));
         when(usuarioRepository.findAllById(any())).thenReturn(List.of(taquillero));
 
@@ -417,9 +417,9 @@ class TurnoCajaServiceTest {
 
         assertEquals(1, resultado.size());
         assertEquals("Cajero Pedro", resultado.get(0).nombreCajero());
-        verify(turnoCajaRepository).findByFechaAperturaBetweenOrderByFechaAperturaDesc(
+        verify(turnoCajaRepository).findByFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(
                 LocalDateTime.of(2026, 10, 22, 0, 0, 0),
-                LocalDateTime.of(2026, 10, 22, 23, 59, 59, 999999999)
+                LocalDateTime.of(2026, 10, 23, 0, 0, 0)
         );
     }
 
@@ -507,5 +507,61 @@ class TurnoCajaServiceTest {
         );
         assertTrue(ex.getMessage().contains("No se pueden registrar arqueos en un turno que no se encuentra ABIERTO"));
         verify(turnoCajaRepository, never()).save(any(TurnoCaja.class));
+    }
+
+    @Test
+    @DisplayName("obtenerHistorialTurnos() - Oculta ventasEfectivoSistema cuando TAQUILLERO consulta su turno ABIERTO (cierre ciego)")
+    void testObtenerHistorialTurnos_TaquilleroConTurnoAbierto_MantieneCierreCiego() {
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("pedro@test.com");
+        when(authentication.getName()).thenReturn("pedro@test.com");
+        when(usuarioRepository.findByCorreo("pedro@test.com")).thenReturn(Optional.of(taquillero));
+
+        TurnoCaja turnoAbierto = TurnoCaja.builder()
+                .id(10L)
+                .usuarioId(10L)
+                .montoBase(new BigDecimal("50000.00"))
+                .ventasEfectivoSistema(new BigDecimal("120000.00"))
+                .fechaApertura(LocalDateTime.now())
+                .estado(EstadoTurnoCaja.ABIERTO)
+                .build();
+        when(turnoCajaRepository.findByUsuarioIdOrderByFechaAperturaDesc(10L))
+                .thenReturn(List.of(turnoAbierto));
+        when(usuarioRepository.findAllById(any())).thenReturn(List.of(taquillero));
+
+        List<TurnoCajaResponseDTO> historial = turnoCajaService.obtenerHistorialTurnos(null, authentication);
+
+        assertEquals(1, historial.size());
+        assertNull(historial.get(0).ventasEfectivoSistema());
+        assertNull(historial.get(0).totalEsperado());
+    }
+
+    @Test
+    @DisplayName("cerrarTurno() - Normaliza escala HALF_UP en montoReportado y diferencia")
+    void testCerrarTurno_NormalizaEscalaHalfUp() {
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("pedro@test.com");
+        when(authentication.getName()).thenReturn("pedro@test.com");
+        when(usuarioRepository.findByCorreo("pedro@test.com")).thenReturn(Optional.of(taquillero));
+
+        TurnoCaja turnoAbierto = TurnoCaja.builder()
+                .id(100L)
+                .usuarioId(10L)
+                .montoBase(new BigDecimal("50000.00"))
+                .ventasEfectivoSistema(new BigDecimal("100000.00"))
+                .estado(EstadoTurnoCaja.ABIERTO)
+                .fechaApertura(LocalDateTime.now().minusHours(4))
+                .build();
+
+        when(turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(10L, EstadoTurnoCaja.ABIERTO))
+                .thenReturn(Optional.of(turnoAbierto));
+        when(turnoCajaRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(turnoAbierto));
+        when(turnoCajaRepository.save(any(TurnoCaja.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CierreCajaDTO dto = new CierreCajaDTO(new BigDecimal("150000.005"), "Redondeo decimal");
+        TurnoCajaResponseDTO resp = turnoCajaService.cerrarTurno(dto, authentication);
+
+        assertEquals(new BigDecimal("150000.01"), resp.montoEfectivoReportado());
+        assertEquals(new BigDecimal("0.01"), resp.diferencia());
     }
 }

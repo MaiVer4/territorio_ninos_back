@@ -63,25 +63,25 @@ public class TicketPrintFormatter {
         sb.append(ESC_ALIGN_CENTER);
         sb.append(ESC_BOLD_ON);
 
-        String nombreParque = resolverNombreParque(config);
+        String nombreParque = sanitizarTextoEscPos(resolverNombreParque(config), false);
         sb.append(nombreParque.toUpperCase()).append(LF);
         sb.append(ESC_BOLD_OFF);
 
         if (config != null) {
             if (StringUtils.hasText(config.getRazonSocial())) {
-                sb.append(config.getRazonSocial().trim()).append(LF);
+                sb.append(sanitizarTextoEscPos(config.getRazonSocial(), false).trim()).append(LF);
             }
             if (StringUtils.hasText(config.getNit())) {
-                sb.append("NIT: ").append(config.getNit().trim()).append(LF);
+                sb.append("NIT: ").append(sanitizarTextoEscPos(config.getNit(), false).trim()).append(LF);
             }
             if (StringUtils.hasText(config.getDireccion())) {
-                sb.append(config.getDireccion().trim()).append(LF);
+                sb.append(sanitizarTextoEscPos(config.getDireccion(), false).trim()).append(LF);
             }
             if (StringUtils.hasText(config.getCiudad())) {
-                sb.append(config.getCiudad().trim()).append(LF);
+                sb.append(sanitizarTextoEscPos(config.getCiudad(), false).trim()).append(LF);
             }
             if (StringUtils.hasText(config.getTelefono())) {
-                sb.append("Tel: ").append(config.getTelefono().trim()).append(LF);
+                sb.append("Tel: ").append(sanitizarTextoEscPos(config.getTelefono(), false).trim()).append(LF);
             }
         }
 
@@ -104,18 +104,23 @@ public class TicketPrintFormatter {
             sb.append("Fecha/Hora : ").append(ticket.fechaEmision().format(DATE_FORMATTER)).append(LF);
         }
 
+        String atraccionSan = ticket.nombreAtraccion() != null ? sanitizarTextoEscPos(ticket.nombreAtraccion(), false) : "N/A";
+        String modalidadSan = ticket.tiempoOModalidad() != null ? sanitizarTextoEscPos(ticket.tiempoOModalidad(), false) : "N/A";
+        String menorSan = StringUtils.hasText(ticket.nombreMenor()) ? sanitizarTextoEscPos(ticket.nombreMenor(), false) : "Sin menor asignado";
+        String ingresoSan = StringUtils.hasText(ticket.ingresoTexto()) ? sanitizarTextoEscPos(ticket.ingresoTexto(), false) : IngresoTextoFormatter.AHORA;
+
         sb.append("Atracción  : ").append(ESC_BOLD_ON)
-                .append(ticket.nombreAtraccion() != null ? ticket.nombreAtraccion() : "N/A")
+                .append(atraccionSan)
                 .append(ESC_BOLD_OFF).append(LF);
 
-        sb.append("Modalidad  : ").append(ticket.tiempoOModalidad() != null ? ticket.tiempoOModalidad() : "N/A").append(LF);
+        sb.append("Modalidad  : ").append(modalidadSan).append(LF);
 
         sb.append("Menor      : ").append(ESC_BOLD_ON)
-                .append(StringUtils.hasText(ticket.nombreMenor()) ? ticket.nombreMenor() : "Sin menor asignado")
+                .append(menorSan)
                 .append(ESC_BOLD_OFF).append(LF);
 
         sb.append("Ingreso    : ").append(ESC_BOLD_ON)
-                .append(StringUtils.hasText(ticket.ingresoTexto()) ? ticket.ingresoTexto() : IngresoTextoFormatter.AHORA)
+                .append(ingresoSan)
                 .append(ESC_BOLD_OFF).append(LF);
 
         if (ticket.precioUnitario() != null) {
@@ -133,7 +138,7 @@ public class TicketPrintFormatter {
         sb.append(generarLinea('=', anchoCols)).append(LF);
 
         // 7. Pie Legal de hasta 2000 caracteres (Alineación izquierda con salto inteligente de palabras)
-        String pieLegal = resolverPieLegal(config);
+        String pieLegal = sanitizarTextoEscPos(resolverPieLegal(config), true);
         if (StringUtils.hasText(pieLegal)) {
             sb.append(ESC_ALIGN_LEFT);
             sb.append(ESC_BOLD_ON).append("TÉRMINOS Y CONDICIONES:").append(ESC_BOLD_OFF).append(LF);
@@ -151,7 +156,7 @@ public class TicketPrintFormatter {
 
         // 8. Mensaje de Despedida Institucional (Centrado)
         String mensajePie = (config != null && StringUtils.hasText(config.getMensajePie()))
-                ? config.getMensajePie().trim()
+                ? sanitizarTextoEscPos(config.getMensajePie().trim(), false)
                 : "¡Gracias por su visita!";
         sb.append(ESC_ALIGN_CENTER);
         sb.append(mensajePie).append(LF);
@@ -257,5 +262,21 @@ public class TicketPrintFormatter {
             resultado.add(palabra.substring(idx, end));
             idx = end;
         }
+    }
+
+    private String sanitizarTextoEscPos(String texto, boolean permitirSaltosDeLinea) {
+        if (texto == null) {
+            return "";
+        }
+        StringBuilder limpio = new StringBuilder(texto.length());
+        for (int i = 0; i < texto.length(); i++) {
+            char c = texto.charAt(i);
+            if (c == '\n' && permitirSaltosDeLinea) {
+                limpio.append(c);
+            } else if (c >= 0x20 && c != 0x7F) {
+                limpio.append(c);
+            }
+        }
+        return limpio.toString();
     }
 }

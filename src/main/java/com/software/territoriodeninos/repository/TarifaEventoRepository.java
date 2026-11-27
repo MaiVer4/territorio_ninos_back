@@ -26,5 +26,4 @@ public interface TarifaEventoRepository extends JpaRepository<TarifaEvento, Long
     List<TarifaEvento> findByAtraccionIdInAndActivoTrueOrderByIntentosAsc(Collection<Long> atraccionIds);
 
     boolean existsByAtraccionIdAndIntentos(Long atraccionId, Integer intentos);
-    Optional<TarifaEvento> findByAtraccionIdAndIntentos(Long atraccionId, Integer intentos);
 }

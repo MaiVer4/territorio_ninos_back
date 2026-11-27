@@ -2,6 +2,7 @@ package com.software.territoriodeninos.repository;
 
 import com.software.territoriodeninos.entity.Ticket;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -45,20 +46,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
     @Query("SELECT t FROM Ticket t WHERE CAST(t.uuidCodigo AS string) LIKE LOWER(CONCAT(:prefix, '%'))")
     List<Ticket> findByUuidCodigoStartingWith(@Param("prefix") String prefix);
 
-    @EntityGraph(attributePaths = {
-        "detalleVenta",
-        "detalleVenta.atraccion",
-        "detalleVenta.venta",
-        "detalleVenta.venta.cliente",
-        "detalleVenta.venta.turnoCaja",
-        "menor"
-    })
-    @Query("SELECT t FROM Ticket t WHERE t.detalleVenta.id = :detalleVentaId")
-    List<Ticket> findByDetalleVentaIdConRelaciones(@Param("detalleVentaId") Long detalleVentaId);
-
-    List<Ticket> findByDetalleVentaId(Long detalleVentaId);
-
-    @EntityGraph(attributePaths = {"detalleVenta", "detalleVenta.atraccion", "detalleVenta.venta", "detalleVenta.venta.cliente", "menor"})
+@EntityGraph(attributePaths = {"detalleVenta", "detalleVenta.atraccion", "detalleVenta.venta", "detalleVenta.venta.cliente", "menor"})
     List<Ticket> findByDetalleVentaVentaIdOrderByFechaEmisionAsc(Long ventaId);
 
     @EntityGraph(attributePaths = {"detalleVenta", "detalleVenta.atraccion", "detalleVenta.venta", "detalleVenta.venta.cliente", "menor"})
@@ -73,6 +61,15 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
     })
     List<Ticket> findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc(String numeroDocumento);
 
+    @EntityGraph(attributePaths = {
+        "detalleVenta",
+        "detalleVenta.atraccion",
+        "detalleVenta.venta",
+        "detalleVenta.venta.cliente",
+        "menor"
+    })
+    List<Ticket> findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc(String numeroDocumento, Pageable pageable);
+
     @Query("""
         SELECT t FROM Ticket t
         JOIN FETCH t.detalleVenta dv
@@ -84,6 +81,18 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
         ORDER BY t.fechaEmision DESC
         """)
     List<Ticket> buscarPorDocumentoAcudiente(@Param("documento") String documento);
+
+    @Query("""
+        SELECT t FROM Ticket t
+        JOIN FETCH t.detalleVenta dv
+        JOIN FETCH dv.atraccion a
+        JOIN FETCH dv.venta v
+        JOIN FETCH v.cliente c
+        LEFT JOIN FETCH t.menor m
+        WHERE c.numeroDocumento = :documento
+        ORDER BY t.fechaEmision DESC
+        """)
+    List<Ticket> buscarPorDocumentoAcudiente(@Param("documento") String documento, Pageable pageable);
 
     @Query("""
         SELECT t FROM Ticket t
@@ -128,15 +137,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
     @Query("SELECT t.uuidCodigo FROM Ticket t WHERE t.uuidCodigo IN :uuids")
     Set<UUID> findExistingUuids(@Param("uuids") Collection<UUID> uuids);
 
-    @Query("SELECT t FROM Ticket t WHERE t.detalleVenta.atraccion.id = :atraccionId AND t.estadoTicket = :estado AND t.fechaEmision BETWEEN :inicio AND :fin")
-    List<Ticket> findByAtraccionIdAndEstadoTicketAndFechaEmisionBetween(
-            @Param("atraccionId") Long atraccionId,
-            @Param("estado") com.software.territoriodeninos.util.EstadoTicket estado,
-            @Param("inicio") java.time.LocalDateTime inicio,
-            @Param("fin") java.time.LocalDateTime fin
-    );
-
-    /** Boletas en espera (cola FIFO) de una atracción emitidas desde {@code desde}, ordenadas por emisión. */
+/** Boletas en espera (cola FIFO) de una atracción emitidas desde {@code desde}, ordenadas por emisión. */
     @Query("SELECT t FROM Ticket t JOIN FETCH t.detalleVenta d WHERE d.atraccion.id = :atraccionId AND t.estadoTicket = :estado AND t.fechaEmision >= :desde ORDER BY t.fechaEmision ASC")
     List<Ticket> findEnEsperaPorAtraccion(
             @Param("atraccionId") Long atraccionId,
