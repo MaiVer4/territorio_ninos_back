@@ -11,7 +11,9 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 @Builder
 @Entity
-@Table(name = "password_reset_token")
+@Table(name = "password_reset_token", indexes = {
+    @Index(name = "idx_password_reset_fecha_exp", columnList = "fechaExpiracion")
+})
 public class PasswordResetToken {
 
     @Id

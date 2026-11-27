@@ -11,14 +11,11 @@ import java.util.UUID;
 @Entity
 @Table(
     name = "tickets",
-    uniqueConstraints = {
-        @UniqueConstraint(name = "uq_ticket_uuid_codigo", columnNames = "uuid_codigo")
-    },
     indexes = {
-        @Index(name = "idx_ticket_uuid_codigo", columnList = "uuid_codigo"),
         @Index(name = "idx_ticket_detalle_venta", columnList = "detalle_venta_id"),
         @Index(name = "idx_ticket_menor", columnList = "menor_id"),
-        @Index(name = "idx_ticket_estado", columnList = "estado_ticket")
+        @Index(name = "idx_ticket_estado", columnList = "estado_ticket"),
+        @Index(name = "idx_ticket_estado_fecha", columnList = "estado_ticket, fecha_emision")
     }
 )
 @Getter

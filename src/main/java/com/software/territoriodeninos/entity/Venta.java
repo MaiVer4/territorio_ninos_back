@@ -45,6 +45,9 @@ public class Venta {
     @Column(name = "codigo_orden", length = 40, updatable = false)
     private String codigoOrden;
 
+    @Column(name = "idempotency_key", length = 100, unique = true, updatable = false)
+    private String idempotencyKey;
+
     @Column(name = "monto_total", nullable = false, precision = 12, scale = 2, updatable = false)
     private BigDecimal montoTotal;
 
@@ -71,21 +74,21 @@ public class Venta {
     private MetodoPago metodoPago;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "estado_venta", nullable = false, length = 20, updatable = false)
+    @Column(name = "estado_venta", nullable = false, length = 20)
     @Builder.Default
     private EstadoVenta estadoVenta = EstadoVenta.PAGADO;
 
     @Column(name = "fecha_venta", nullable = false, updatable = false)
     private LocalDateTime fechaVenta;
 
-    @Column(name = "congelada", nullable = false, updatable = false, columnDefinition = "boolean default true")
+    @Column(name = "congelada", nullable = false, columnDefinition = "boolean default true")
     @Builder.Default
     private Boolean congelada = true;
 
     @Column(name = "observaciones", length = 500, updatable = false)
     private String observaciones;
 
-    @OneToMany(mappedBy = "venta", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "venta", cascade = {CascadeType.PERSIST, CascadeType.MERGE}, fetch = FetchType.LAZY)
     @Builder.Default
     private List<DetalleVenta> detalles = new ArrayList<>();
 
@@ -121,6 +124,13 @@ public class Venta {
                     "Una venta ya procesada y congelada no puede ser modificada."
             );
         }
+    }
+
+    @PreRemove
+    protected void onRemove() {
+        throw new com.software.territoriodeninos.exception.ReglaNegocioException(
+                "Las ventas son registros contables inmutables y no pueden ser eliminadas físicamente."
+        );
     }
 
     public void addDetalle(DetalleVenta detalle) {

@@ -50,6 +50,10 @@ public class TurnoCaja {
     @Column(name = "observaciones", columnDefinition = "TEXT")
     private String observaciones;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     @PrePersist
     public void prePersist() {
         if (this.fechaApertura == null) {

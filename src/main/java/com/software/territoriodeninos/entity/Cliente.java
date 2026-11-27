@@ -8,9 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Entity
-@Table(name = "clientes", indexes = {
-    @Index(name = "idx_cliente_documento", columnList = "numero_documento", unique = true)
-})
+@Table(name = "clientes")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -40,7 +38,7 @@ public class Cliente {
     @Column(name = "fecha_registro", nullable = false, updatable = false)
     private LocalDateTime fechaRegistro;
 
-    @OneToMany(mappedBy = "cliente", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "cliente", cascade = {CascadeType.PERSIST, CascadeType.MERGE}, fetch = FetchType.LAZY)
     @Builder.Default
     private List<Menor> menores = new ArrayList<>();
 

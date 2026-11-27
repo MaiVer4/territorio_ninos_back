@@ -24,8 +24,11 @@ public class LogEscaneoQr {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "uuid_leido", nullable = false, updatable = false)
+    @Column(name = "uuid_leido", nullable = true, updatable = false)
     private UUID uuidLeido;
+
+    @Column(name = "codigo_raw", length = 120, updatable = false)
+    private String codigoRaw;
 
     @Column(name = "ticket_encontrado", nullable = false, updatable = false)
     @Builder.Default
