@@ -1,6 +1,7 @@
 package com.software.territoriodeninos.service;
 
 import com.software.territoriodeninos.dto.ColaAtraccionResponseDTO;
+import com.software.territoriodeninos.dto.DashboardTelemetriaEvent;
 import com.software.territoriodeninos.dto.OperacionWebSocketEvent;
 import com.software.territoriodeninos.dto.SesionJuegoResponseDTO;
 import lombok.RequiredArgsConstructor;
@@ -140,7 +141,7 @@ public class OperacionWebSocketPublisher {
         try {
             String destinoEstacion = "/topic/atraccion/" + atraccionId;
             messagingTemplate.convertAndSend(destinoEstacion, evento);
-            messagingTemplate.convertAndSend("/topic/admin/dashboard", evento);
+            messagingTemplate.convertAndSend("/topic/admin/dashboard", DashboardTelemetriaEvent.fromOperacionEvent(evento));
             log.debug("Evento WebSocket {} difundido a {} y /topic/admin/dashboard", evento.tipo(), destinoEstacion);
         } catch (Exception ex) {
             log.warn("No se pudo difundir el evento WebSocket {}: {}", evento.tipo(), ex.getMessage());

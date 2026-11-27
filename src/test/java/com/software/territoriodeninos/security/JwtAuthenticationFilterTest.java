@@ -113,4 +113,17 @@ class JwtAuthenticationFilterTest {
         verify(filterChain, never()).doFilter(request, response);
         assertNull(SecurityContextHolder.getContext().getAuthentication());
     }
+
+    @Test
+    @DisplayName("shouldNotFilter retorna true para /api/tienda/** y excepciones en doFilter no se convierten en 500 JWT")
+    void testDoFilter_PropagaExcepcionDeControladorYSaltaTienda() throws Exception {
+        when(request.getServletPath()).thenReturn("/api/tienda/comprar");
+        assertTrue(filter.shouldNotFilter(request));
+
+        when(request.getHeader("Authorization")).thenReturn(null);
+        doThrow(new RuntimeException("Error de controlador")).when(filterChain).doFilter(request, response);
+
+        assertThrows(RuntimeException.class, () -> filter.doFilterInternal(request, response, filterChain));
+        verify(response, never()).setStatus(500);
+    }
 }

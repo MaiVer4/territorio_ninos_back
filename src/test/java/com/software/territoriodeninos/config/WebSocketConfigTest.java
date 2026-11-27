@@ -166,4 +166,66 @@ class WebSocketConfigTest {
         Message<?> result = interceptor.preSend(message, messageChannel);
         assertNotNull(result);
     }
+
+    @Test
+    @DisplayName("SUBSCRIBE con comodines (/topic/** o /topic/*/*) y destinos desconocidos debe ser denegado (deny-by-default)")
+    void testSubscribe_ComodinesYDestinosDesconocidos_DeniegaAcceso() {
+        for (String destino : List.of("/topic/**", "/topic/*/*", "/topic/atraccion/*", "/topic/desconocido/1")) {
+            StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            accessor.setDestination(destino);
+            accessor.setUser(new UsernamePasswordAuthenticationToken(
+                    "admin@parque.com", null, List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR"))
+            ));
+            Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+            assertThrows(TokenInvalidoException.class, () -> interceptor.preSend(message, messageChannel),
+                    "Debió rechazar destino: " + destino);
+        }
+    }
+
+    @Test
+    @DisplayName("SUBSCRIBE a /topic/atraccion/{id} por OPERARIO sin asignación activa en esa estación debe ser denegado")
+    void testSubscribe_OperarioSinAsignacionActivaEnAtraccion_DeniegaAcceso() {
+        com.software.territoriodeninos.repository.AsignacionOperarioRepository asignacionRepo =
+                mock(com.software.territoriodeninos.repository.AsignacionOperarioRepository.class);
+        when(asignacionRepo.existsActivaByOperarioCorreoAndAtraccionId("operario@parque.com", 9L))
+                .thenReturn(false);
+
+        WebSocketConfig configConRepo = new WebSocketConfig(jwtUtil, tokenBlacklistService, asignacionRepo, null);
+        ChannelRegistration reg = mock(ChannelRegistration.class);
+        ArgumentCaptor<ChannelInterceptor> captor = ArgumentCaptor.forClass(ChannelInterceptor.class);
+        when(reg.interceptors(captor.capture())).thenReturn(reg);
+        configConRepo.configureClientInboundChannel(reg);
+        ChannelInterceptor interceptorConRepo = captor.getValue();
+
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        accessor.setDestination("/topic/atraccion/9");
+        accessor.setUser(new UsernamePasswordAuthenticationToken(
+                "operario@parque.com", null, List.of(new SimpleGrantedAuthority("ROLE_OPERARIO"))
+        ));
+        Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+
+        assertThrows(TokenInvalidoException.class, () -> interceptorConRepo.preSend(message, messageChannel));
+    }
+
+    @Test
+    @DisplayName("SEND desde cliente STOMP es bloqueado y token revocado en sesión rechaza SUBSCRIBE")
+    void testSendBloqueado_Y_SesionRevocadaRechazaSubscribe() {
+        StompHeaderAccessor sendAccessor = StompHeaderAccessor.create(StompCommand.SEND);
+        sendAccessor.setDestination("/app/algo");
+        sendAccessor.setUser(new UsernamePasswordAuthenticationToken(
+                "admin@parque.com", null, List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR"))
+        ));
+        Message<?> sendMsg = MessageBuilder.createMessage(new byte[0], sendAccessor.getMessageHeaders());
+        assertThrows(TokenInvalidoException.class, () -> interceptor.preSend(sendMsg, messageChannel));
+
+        StompHeaderAccessor subAccessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        subAccessor.setDestination("/topic/admin/dashboard");
+        subAccessor.setSessionAttributes(new java.util.HashMap<>(java.util.Map.of("ws_token_hash", "hash-revocado")));
+        subAccessor.setUser(new UsernamePasswordAuthenticationToken(
+                "admin@parque.com", null, List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR"))
+        ));
+        when(tokenBlacklistService.estaRevocadoPorHash("hash-revocado")).thenReturn(true);
+        Message<?> subMsg = MessageBuilder.createMessage(new byte[0], subAccessor.getMessageHeaders());
+        assertThrows(TokenInvalidoException.class, () -> interceptor.preSend(subMsg, messageChannel));
+    }
 }

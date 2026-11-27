@@ -1,11 +1,12 @@
 package com.software.territoriodeninos.config;
 
 import com.software.territoriodeninos.exception.TokenInvalidoException;
+import com.software.territoriodeninos.repository.AsignacionOperarioRepository;
 import com.software.territoriodeninos.security.JwtUtil;
 import com.software.territoriodeninos.security.TokenBlacklistService;
+import com.software.territoriodeninos.util.HashUtil;
 import io.jsonwebtoken.Claims;
-import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.lang.NonNull;
 import org.springframework.messaging.Message;
@@ -17,85 +18,62 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
-import java.util.ArrayList;
+import java.security.Principal;
+import java.time.Instant;
+import java.util.Date;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Configuration
 @EnableWebSocketMessageBroker
-@RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
+
+    private static final String ATTR_TOKEN_HASH = "ws_token_hash";
+    private static final String ATTR_TOKEN_EXPIRES_AT = "ws_token_expires_at";
+    private static final String ATTR_TOKEN_ISSUED_AT = "ws_token_issued_at";
+    private static final Pattern TOPIC_ATRACCION_PATTERN = Pattern.compile("^/topic/atraccion/([0-9]+)$");
 
     private final JwtUtil jwtUtil;
     private final TokenBlacklistService tokenBlacklistService;
+    private final AsignacionOperarioRepository asignacionOperarioRepository;
+    private final CorsOriginsResolver corsOriginsResolver;
 
-    @Value("${app.frontend.url:http://localhost:4200}")
-    private String allowedOrigin;
+    @Autowired
+    public WebSocketConfig(
+            JwtUtil jwtUtil,
+            TokenBlacklistService tokenBlacklistService,
+            @Autowired(required = false) AsignacionOperarioRepository asignacionOperarioRepository,
+            @Autowired(required = false) CorsOriginsResolver corsOriginsResolver
+    ) {
+        this.jwtUtil = jwtUtil;
+        this.tokenBlacklistService = tokenBlacklistService;
+        this.asignacionOperarioRepository = asignacionOperarioRepository;
+        this.corsOriginsResolver = corsOriginsResolver;
+    }
+
+    public WebSocketConfig(JwtUtil jwtUtil, TokenBlacklistService tokenBlacklistService) {
+        this(jwtUtil, tokenBlacklistService, null, null);
+    }
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
-        List<String> originPatterns = new ArrayList<>(List.of(
-                "http://localhost:*",
-                "http://127.0.0.1:*",
-                "http://192.168.*:*",
-                "http://10.*:*",
-                "http://172.16.*:*",
-                "http://172.17.*:*",
-                "http://172.18.*:*",
-                "http://172.19.*:*",
-                "http://172.20.*:*",
-                "http://172.21.*:*",
-                "http://172.22.*:*",
-                "http://172.23.*:*",
-                "http://172.24.*:*",
-                "http://172.25.*:*",
-                "http://172.26.*:*",
-                "http://172.27.*:*",
-                "http://172.28.*:*",
-                "http://172.29.*:*",
-                "http://172.30.*:*",
-                "http://172.31.*:*",
-                "https://localhost:*",
-                "https://127.0.0.1:*",
-                "https://192.168.*:*",
-                "https://10.*:*",
-                "https://172.16.*:*",
-                "https://172.17.*:*",
-                "https://172.18.*:*",
-                "https://172.19.*:*",
-                "https://172.20.*:*",
-                "https://172.21.*:*",
-                "https://172.22.*:*",
-                "https://172.23.*:*",
-                "https://172.24.*:*",
-                "https://172.25.*:*",
-                "https://172.26.*:*",
-                "https://172.27.*:*",
-                "https://172.28.*:*",
-                "https://172.29.*:*",
-                "https://172.30.*:*",
-                "https://172.31.*:*"
-        ));
-        if (allowedOrigin != null && !allowedOrigin.isBlank()) {
-            for (String origin : allowedOrigin.split(",")) {
-                String trimmed = origin.trim();
-                if (!trimmed.isEmpty() && !originPatterns.contains(trimmed)) {
-                    originPatterns.add(trimmed);
-                }
-            }
-        }
-        String[] patternsArray = originPatterns.toArray(new String[0]);
+        String[] patterns = corsOriginsResolver != null
+                ? corsOriginsResolver.resolveOriginPatterns().toArray(String[]::new)
+                : new String[]{"http://localhost:4200"};
 
         registry.addEndpoint("/ws-operacion")
-                .setAllowedOriginPatterns(patternsArray)
+                .setAllowedOriginPatterns(patterns)
                 .withSockJS();
-
         registry.addEndpoint("/ws-operacion")
-                .setAllowedOriginPatterns(patternsArray);
+                .setAllowedOriginPatterns(patterns);
     }
 
     @Override
@@ -114,10 +92,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     return message;
                 }
 
-                if (StompCommand.CONNECT.equals(accessor.getCommand())) {
+                StompCommand command = accessor.getCommand();
+                if (StompCommand.CONNECT.equals(command)) {
                     autenticarConexion(accessor);
-                } else if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                } else if (StompCommand.SUBSCRIBE.equals(command)) {
+                    asegurarSesionActiva(accessor);
                     validarSuscripcion(accessor);
+                } else if (StompCommand.SEND.equals(command)) {
+                    asegurarSesionActiva(accessor);
+                    throw new TokenInvalidoException("Envío de mensajes STOMP desde cliente no permitido.");
                 }
 
                 return message;
@@ -128,56 +111,104 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 if (authHeader == null || !authHeader.startsWith("Bearer ")) {
                     throw new TokenInvalidoException("Encabezado de autorización ausente o inválido para conexión WebSocket.");
                 }
-                UsernamePasswordAuthenticationToken authentication = autenticarToken(authHeader);
-                accessor.setUser(authentication);
+                accessor.setUser(autenticarToken(authHeader, accessor));
             }
 
-            private void validarSuscripcion(StompHeaderAccessor accessor) {
+            private void asegurarSesionActiva(StompHeaderAccessor accessor) {
                 if (accessor.getUser() == null) {
                     String authHeader = accessor.getFirstNativeHeader("Authorization");
                     if (authHeader != null && authHeader.startsWith("Bearer ")) {
-                        accessor.setUser(autenticarToken(authHeader));
-                    } else {
-                        throw new TokenInvalidoException("Suscripción rechazada: Sesión WebSocket no autenticada.");
+                        accessor.setUser(autenticarToken(authHeader, accessor));
+                        return;
                     }
+                    throw new TokenInvalidoException("Suscripción rechazada: Sesión WebSocket no autenticada.");
                 }
 
-                String destination = accessor.getDestination();
-                if (destination != null) {
-                    if (destination.equals("/topic/admin/dashboard")) {
-                        boolean autorizado = tieneRol(accessor.getUser(), "ROLE_ADMINISTRADOR")
-                                || tieneRol(accessor.getUser(), "ROLE_TAQUILLERO")
-                                || tieneRol(accessor.getUser(), "ROLE_OPERARIO")
-                                || tieneRol(accessor.getUser(), "ROLE_COORDINADOR");
-                        if (!autorizado) {
-                            throw new TokenInvalidoException("Acceso denegado: suscripción a telemetría de ocupación requiere rol autorizado.");
-                        }
-                    } else if (destination.startsWith("/topic/admin")) {
-                        boolean esAdmin = tieneRol(accessor.getUser(), "ROLE_ADMINISTRADOR");
-                        if (!esAdmin) {
-                            throw new TokenInvalidoException("Acceso denegado: suscripción a canal administrativo requiere rol ADMINISTRADOR.");
-                        }
-                    } else if (destination.startsWith("/topic/atraccion/")) {
-                        boolean autorizado = tieneRol(accessor.getUser(), "ROLE_ADMINISTRADOR")
-                                || tieneRol(accessor.getUser(), "ROLE_OPERARIO")
-                                || tieneRol(accessor.getUser(), "ROLE_COORDINADOR");
-                        if (!autorizado) {
-                            throw new TokenInvalidoException("Acceso denegado: suscripción a canal de atracción requiere rol OPERARIO, COORDINADOR o ADMINISTRADOR.");
-                        }
+                Map<String, Object> attrs = accessor.getSessionAttributes();
+                if (attrs != null) {
+                    Object expObj = attrs.get(ATTR_TOKEN_EXPIRES_AT);
+                    if (expObj instanceof Instant expiresAt && Instant.now().isAfter(expiresAt)) {
+                        throw new TokenInvalidoException("Sesión WebSocket expirada.");
+                    }
+                    Object hashObj = attrs.get(ATTR_TOKEN_HASH);
+                    if (hashObj instanceof String tokenHash && tokenBlacklistService.estaRevocadoPorHash(tokenHash)) {
+                        throw new TokenInvalidoException("Sesión WebSocket revocada.");
+                    }
+                    Date issuedAt = attrs.get(ATTR_TOKEN_ISSUED_AT) instanceof Date d ? d : null;
+                    if (tokenBlacklistService.esSesionUsuarioRevocada(accessor.getUser().getName(), issuedAt)) {
+                        throw new TokenInvalidoException("Sesión de usuario invalidada para WebSocket.");
                     }
                 }
             }
 
-            private UsernamePasswordAuthenticationToken autenticarToken(String authHeader) {
+            private void validarSuscripcion(StompHeaderAccessor accessor) {
+                Principal user = accessor.getUser();
+                String destination = accessor.getDestination();
+                if (destination == null || destination.isBlank()
+                        || destination.contains("*") || destination.contains("?") || destination.contains("..")) {
+                    throw new TokenInvalidoException("Destino WebSocket inválido.");
+                }
+
+                if ("/topic/admin/dashboard".equals(destination)) {
+                    boolean autorizado = tieneRol(user, "ROLE_ADMINISTRADOR")
+                            || tieneRol(user, "ROLE_TAQUILLERO")
+                            || tieneRol(user, "ROLE_OPERARIO")
+                            || tieneRol(user, "ROLE_COORDINADOR");
+                    if (!autorizado) {
+                        throw new TokenInvalidoException("Acceso denegado: suscripción a telemetría de ocupación requiere rol autorizado.");
+                    }
+                    return;
+                }
+
+                if ("/topic/admin/alertas".equals(destination)) {
+                    if (!tieneRol(user, "ROLE_ADMINISTRADOR")) {
+                        throw new TokenInvalidoException("Acceso denegado: suscripción a canal administrativo requiere rol ADMINISTRADOR.");
+                    }
+                    return;
+                }
+
+                Matcher atraccionMatcher = TOPIC_ATRACCION_PATTERN.matcher(destination);
+                if (atraccionMatcher.matches()) {
+                    if (tieneRol(user, "ROLE_ADMINISTRADOR") || tieneRol(user, "ROLE_COORDINADOR")) {
+                        return;
+                    }
+                    if (tieneRol(user, "ROLE_OPERARIO")) {
+                        Long atraccionId = Long.valueOf(atraccionMatcher.group(1));
+                        if (asignacionOperarioRepository != null && (user.getName() == null
+                                || !asignacionOperarioRepository.existsActivaByOperarioCorreoAndAtraccionId(user.getName(), atraccionId))) {
+                            throw new TokenInvalidoException("Acceso denegado: el operario no tiene asignación activa en la atracción.");
+                        }
+                        return;
+                    }
+                    throw new TokenInvalidoException("Acceso denegado: suscripción a canal de atracción requiere rol OPERARIO, COORDINADOR o ADMINISTRADOR.");
+                }
+
+                throw new TokenInvalidoException("Acceso denegado: destino WebSocket no autorizado.");
+            }
+
+            private UsernamePasswordAuthenticationToken autenticarToken(String authHeader, StompHeaderAccessor accessor) {
                 String token = jwtUtil.extraerTokenDelHeader(authHeader);
                 if (tokenBlacklistService.estaRevocado(token)) {
                     throw new TokenInvalidoException("Sesión WebSocket revocada.");
                 }
                 Claims claims = jwtUtil.extraerClaims(token);
+                if (claims == null || (claims.getExpiration() != null && claims.getExpiration().before(new Date()))) {
+                    throw new TokenInvalidoException("Token JWT expirado o inválido.");
+                }
                 String correo = claims.getSubject();
                 if (tokenBlacklistService.esSesionUsuarioRevocada(correo, claims.getIssuedAt())) {
-                    throw new TokenInvalidoException("Sesión de usuario invalidada.");
+                    throw new TokenInvalidoException("Sesión de usuario invalidada para WebSocket.");
                 }
+
+                Map<String, Object> attrs = accessor.getSessionAttributes();
+                if (attrs != null) {
+                    attrs.put(ATTR_TOKEN_HASH, HashUtil.sha256Hex(token));
+                    attrs.put(ATTR_TOKEN_ISSUED_AT, claims.getIssuedAt());
+                    if (claims.getExpiration() != null) {
+                        attrs.put(ATTR_TOKEN_EXPIRES_AT, claims.getExpiration().toInstant());
+                    }
+                }
+
                 String rol = (String) claims.get("rol");
                 List<SimpleGrantedAuthority> authorities = (rol != null && !rol.isBlank())
                         ? List.of(new SimpleGrantedAuthority("ROLE_" + rol))
@@ -185,9 +216,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 return new UsernamePasswordAuthenticationToken(correo, null, authorities);
             }
 
-            private boolean tieneRol(java.security.Principal principal, String roleName) {
-                if (principal instanceof UsernamePasswordAuthenticationToken auth) {
-                    return auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals(roleName));
+            private boolean tieneRol(Principal principal, String roleName) {
+                if (principal instanceof Authentication auth) {
+                    return auth.getAuthorities().stream()
+                            .anyMatch(a -> roleName.equals(a.getAuthority()));
                 }
                 return false;
             }

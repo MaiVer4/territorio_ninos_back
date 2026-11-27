@@ -51,6 +51,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         return path.equals("/api/auth/login") ||
                path.equals("/api/auth/forgot-password") ||
                path.equals("/api/auth/reset-password") ||
+               path.startsWith("/api/tienda/") ||
                path.startsWith("/v3/api-docs") ||
                path.startsWith("/swagger-ui") ||
                path.startsWith("/swagger-resources") ||
@@ -66,14 +67,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
         try {
             String authHeader = request.getHeader("Authorization");
-            
+
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 String token = jwtUtil.extraerTokenDelHeader(authHeader);
 
                 if (tokenBlacklistService.estaRevocado(token)) {
                     throw new TokenInvalidoException("La sesión fue cerrada. Inicie sesión nuevamente.");
                 }
-                
+
                 Claims claims = jwtUtil.extraerClaims(token);
                 if (claims != null && claims.getExpiration() != null && !claims.getExpiration().before(new Date())) {
                     String correo = claims.getSubject();
@@ -81,28 +82,36 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         throw new TokenInvalidoException("La sesión ha sido invalidada. Inicie sesión nuevamente.");
                     }
                     String rol = (String) claims.get("rol");
-                    
+
                     List<SimpleGrantedAuthority> authorities = (rol != null && !rol.isBlank())
                             ? List.of(new SimpleGrantedAuthority("ROLE_" + rol))
                             : List.of();
-                    
+
                     UsernamePasswordAuthenticationToken authentication =
                             new UsernamePasswordAuthenticationToken(correo, null, authorities);
-                    
+
                     SecurityContextHolder.getContext().setAuthentication(authentication);
                 }
             }
-            filterChain.doFilter(request, response);
         } catch (TokenInvalidoException e) {
+            SecurityContextHolder.clearContext();
             logger.warn("Token JWT inválido: " + e.getMessage());
             escribirRespuestaError(response, HttpStatus.UNAUTHORIZED, "Token inválido o expirado", e.getMessage());
+            return;
         } catch (Exception e) {
+            SecurityContextHolder.clearContext();
             logger.error("Error inesperado en filtro JWT", e);
             escribirRespuestaError(response, HttpStatus.INTERNAL_SERVER_ERROR, "Error interno", "Ocurrió un error al procesar el token");
+            return;
         }
+
+        filterChain.doFilter(request, response);
     }
 
     private void escribirRespuestaError(HttpServletResponse response, HttpStatus status, String mensaje, String detalle) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
         response.setStatus(status.value());
         response.setContentType("application/json;charset=UTF-8");
         

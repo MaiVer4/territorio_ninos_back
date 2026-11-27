@@ -259,5 +259,25 @@ class LoginAttemptServiceTest {
             assertFalse(cache.containsKey(correoBloqueadoExpirado), "Debe haber eliminado el bloqueo expirado");
             assertTrue(cache.containsKey(correoActivoReciente), "Debe conservar el registro activo reciente");
         }
+
+        @Test
+        @DisplayName("Caché Caffeine acotada no crece sin límite aunque todas las entradas estén bloqueadas")
+        @SuppressWarnings("unchecked")
+        void testCapacidadAcotadaCuandoTodasEstanBloqueadas() throws Exception {
+            for (int i = 0; i < LoginAttemptService.MAX_CACHE_ENTRIES + 50; i++) {
+                String k = "locked-" + i + "@test.com";
+                for (int j = 0; j < LoginAttemptService.MAX_ATTEMPTS; j++) {
+                    loginAttemptService.loginFailed(k);
+                }
+            }
+            Field cacheField = LoginAttemptService.class.getDeclaredField("attemptsCache");
+            cacheField.setAccessible(true);
+            Map<String, Object> cache = (Map<String, Object>) cacheField.get(loginAttemptService);
+            Field caffeineField = LoginAttemptService.class.getDeclaredField("caffeineCache");
+            caffeineField.setAccessible(true);
+            ((com.github.benmanes.caffeine.cache.Cache<?, ?>) caffeineField.get(loginAttemptService)).cleanUp();
+
+            assertTrue(cache.size() <= LoginAttemptService.MAX_CACHE_ENTRIES);
+        }
     }
 }

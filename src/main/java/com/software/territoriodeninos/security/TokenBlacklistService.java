@@ -1,8 +1,12 @@
 package com.software.territoriodeninos.security;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.software.territoriodeninos.util.HashUtil;
 import io.jsonwebtoken.Claims;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -10,30 +14,59 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Servicio de gestión de lista negra de tokens revocados (logout) e invalidación de sesiones de usuario.
- * <p>
- * <b>Nota de Arquitectura y Escalabilidad (Clustering):</b>
- * En entornos mononodo, almacena de forma eficiente el hash SHA-256 del token en estructuras concurrentes
- * en memoria (JVM). En caso de despliegue multi-instancia en clúster balanceado horizontalmente (ej. Kubernetes,
- * AWS ECS o múltiples contenedores Docker), esta capa debe respaldarse con un store distribuido (ej. Redis
- * o Hazelcast mediante {@code RedisTemplate<String, String>} con TTL acotado a la fecha de expiración natural del JWT)
- * para garantizar la sincronización atómica e inmediata de revocaciones entre todas las réplicas del clúster.
+ * Usa cachés Caffeine acotadas con expiración automática para evitar crecimiento sin límite en memoria.
  */
 @Slf4j
 @Service
 public class TokenBlacklistService {
 
-    private final JwtUtil jwtUtil;
-    private final Map<String, Instant> revocados = new ConcurrentHashMap<>();
-    private final Set<String> usuariosBloqueados = ConcurrentHashMap.newKeySet();
-    private final Map<String, Instant> revocadoAntesDePorUsuario = new ConcurrentHashMap<>();
+    private static final int MAX_REVOCADOS = 50_000;
+    private static final int MAX_USUARIOS = 10_000;
 
+    private final JwtUtil jwtUtil;
+    private volatile long expirationHours = 24L;
+
+    private volatile Cache<String, Instant> revocadosCache;
+    private volatile Map<String, Instant> revocados;
+
+    private final Cache<String, Boolean> usuariosBloqueadosCache = Caffeine.newBuilder()
+            .maximumSize(MAX_USUARIOS)
+            .build();
+
+    private volatile Cache<String, Instant> revocadoAntesDeCache;
+    private volatile Map<String, Instant> revocadoAntesDePorUsuario;
+
+    @Autowired
     public TokenBlacklistService(JwtUtil jwtUtil) {
         this.jwtUtil = jwtUtil;
+        inicializarCaches(24L);
+    }
+
+    @Value("${jwt.expiration.hours:24}")
+    public void setExpirationHours(long expirationHours) {
+        long horas = Math.max(1L, expirationHours);
+        if (horas != this.expirationHours) {
+            this.expirationHours = horas;
+            inicializarCaches(horas);
+        }
+    }
+
+    private void inicializarCaches(long horas) {
+        long ttlHoras = Math.max(horas + 1L, 25L);
+        this.revocadosCache = Caffeine.newBuilder()
+                .maximumSize(MAX_REVOCADOS)
+                .expireAfterWrite(ttlHoras, TimeUnit.HOURS)
+                .build();
+        this.revocados = this.revocadosCache.asMap();
+        this.revocadoAntesDeCache = Caffeine.newBuilder()
+                .maximumSize(MAX_USUARIOS)
+                .expireAfterWrite(ttlHoras, TimeUnit.HOURS)
+                .build();
+        this.revocadoAntesDePorUsuario = this.revocadoAntesDeCache.asMap();
     }
 
     public void revocar(String token) {
@@ -44,7 +77,7 @@ public class TokenBlacklistService {
             Claims claims = jwtUtil.extraerClaims(token);
             Instant expira = claims.getExpiration() != null
                     ? claims.getExpiration().toInstant()
-                    : Instant.now().plusSeconds(86_400);
+                    : Instant.now().plus(expirationHours, ChronoUnit.HOURS);
             revocados.put(HashUtil.sha256Hex(token), expira);
         } catch (Exception e) {
             log.debug("No se pudo extraer claims del token al revocar (token posiblemente expirado o malformado): {}", e.getMessage());
@@ -55,13 +88,19 @@ public class TokenBlacklistService {
         if (token == null || token.isBlank()) {
             return false;
         }
-        String tokenHash = HashUtil.sha256Hex(token);
+        return estaRevocadoPorHash(HashUtil.sha256Hex(token));
+    }
+
+    public boolean estaRevocadoPorHash(String tokenHash) {
+        if (tokenHash == null || tokenHash.isBlank()) {
+            return false;
+        }
         Instant expira = revocados.get(tokenHash);
         if (expira == null) {
             return false;
         }
         if (Instant.now().isAfter(expira)) {
-            revocados.remove(tokenHash);
+            revocados.remove(tokenHash, expira);
             return false;
         }
         return true;
@@ -69,21 +108,22 @@ public class TokenBlacklistService {
 
     public void bloquearUsuario(String correo) {
         if (correo != null && !correo.isBlank()) {
-            usuariosBloqueados.add(correo.trim().toLowerCase());
+            usuariosBloqueadosCache.put(correo.trim().toLowerCase(), Boolean.TRUE);
         }
     }
 
     public void desbloquearUsuario(String correo) {
         if (correo != null && !correo.isBlank()) {
-            usuariosBloqueados.remove(correo.trim().toLowerCase());
+            usuariosBloqueadosCache.invalidate(correo.trim().toLowerCase());
         }
     }
 
     public void revocarTokensEmitidosAntesDeAhora(String correo) {
         if (correo != null && !correo.isBlank()) {
+            // +1s para cerrar la ventana dentro del mismo segundo dado que JWT NumericDate tiene resolución de 1s
             revocadoAntesDePorUsuario.put(
                     correo.trim().toLowerCase(),
-                    Instant.now().truncatedTo(ChronoUnit.SECONDS)
+                    Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(1)
             );
         }
     }
@@ -93,7 +133,7 @@ public class TokenBlacklistService {
             return false;
         }
         String key = correo.trim().toLowerCase();
-        if (usuariosBloqueados.contains(key)) {
+        if (Boolean.TRUE.equals(usuariosBloqueadosCache.getIfPresent(key))) {
             return true;
         }
         Instant corte = revocadoAntesDePorUsuario.get(key);
@@ -110,7 +150,10 @@ public class TokenBlacklistService {
     public void purgarExpirados() {
         Instant ahora = Instant.now();
         revocados.entrySet().removeIf(e -> ahora.isAfter(e.getValue()));
-        Instant limiteHistorico = ahora.minusSeconds(172_800);
+        Instant limiteHistorico = ahora.minus(expirationHours + 1L, ChronoUnit.HOURS);
         revocadoAntesDePorUsuario.entrySet().removeIf(e -> e.getValue().isBefore(limiteHistorico));
+        revocadosCache.cleanUp();
+        revocadoAntesDeCache.cleanUp();
+        usuariosBloqueadosCache.cleanUp();
     }
 }

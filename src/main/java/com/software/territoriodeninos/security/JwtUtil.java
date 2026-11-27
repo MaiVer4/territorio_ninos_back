@@ -6,6 +6,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -26,6 +27,13 @@ public class JwtUtil {
 
     private volatile SecretKey cachedSigningKey;
     private volatile String cachedSecret;
+
+    @PostConstruct
+    void validarConfiguracionAlArranque() {
+        if (secretKey == null || secretKey.isBlank() || secretKey.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException("La propiedad jwt.secret debe estar definida y tener al menos 32 bytes.");
+        }
+    }
     
     private SecretKey getSigningKey() {
         SecretKey key = this.cachedSigningKey;
@@ -79,20 +87,7 @@ public class JwtUtil {
     public String extraerCorreo(String token) {
         return extraerClaims(token).getSubject();
     }
-    
-    public String extraerRol(String token) {
-        return (String) extraerClaims(token).get("rol");
-    }
-    
-    public boolean esValido(String token) {
-        try {
-            Claims claims = extraerClaims(token);
-            return !claims.getExpiration().before(new Date());
-        } catch (TokenInvalidoException e) {
-            return false;
-        }
-    }
-    
+
     public String extraerTokenDelHeader(String tokenHeader) {
         if (tokenHeader != null && tokenHeader.startsWith("Bearer ")) {
             return tokenHeader.substring(7);
