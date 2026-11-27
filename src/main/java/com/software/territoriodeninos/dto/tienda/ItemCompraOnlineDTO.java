@@ -22,7 +22,7 @@ public record ItemCompraOnlineDTO(
     String menorNombre,
 
     @NotNull(message = "La edad del niño es obligatoria")
-    @Min(value = 0, message = "La edad no puede ser negativa")
+    @Min(value = 1, message = "La edad mínima permitida para menores es 1 año")
     @Max(value = 17, message = "La edad máxima permitida para menores es 17 años")
     @JsonAlias({"edadMenor", "edad"})
     Integer menorEdad,

@@ -1,5 +1,6 @@
 package com.software.territoriodeninos.service;
 
+import com.software.territoriodeninos.dto.tienda.ReservaAlquilerResponseDTO;
 import com.software.territoriodeninos.dto.tienda.TicketOnlineDTO;
 import com.software.territoriodeninos.util.MetodoPago;
 
@@ -46,5 +47,12 @@ public interface EmailService {
             List<TicketOnlineDTO> tickets
     ) {
         enviarBoletasCompraOnline(destinatario, nombreCliente, codigoOrden, tickets);
+    }
+
+    /**
+     * Envía confirmación de reserva/cotización de alquiler para fiestas al cliente.
+     */
+    default void enviarConfirmacionReservaAlquiler(ReservaAlquilerResponseDTO reserva) {
+        // Implementación opcional por defecto para mantener compatibilidad de mocks en tests
     }
 }

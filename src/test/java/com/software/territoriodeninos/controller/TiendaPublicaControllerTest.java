@@ -150,4 +150,62 @@ class TiendaPublicaControllerTest {
                         .param("documento", "1098765432"))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    @DisplayName("POST /api/tienda/comprar - Reenvía Idempotency-Key y aplica rate-limit devolviendo 429 si excede")
+    void comprarBoletos_IdempotencyYRateLimit429() throws Exception {
+        ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Lucas", 6, 1);
+        CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
+                "1098765432", "Carlos", "Mendoza", "3101234567",
+                "carlos@gmail.com", MetodoPago.NEQUI, List.of(item), null
+        );
+        CompraOnlineResponseDTO resp = new CompraOnlineResponseDTO(
+                50L, "ORD-IDEM-1", "1098765432", "Carlos Mendoza",
+                "carlos@gmail.com", BigDecimal.valueOf(15000), BigDecimal.ZERO,
+                BigDecimal.valueOf(15000), MetodoPago.NEQUI, LocalDateTime.now(), List.of()
+        );
+        when(tiendaService.procesarCompraOnline(any(CompraOnlineRequestDTO.class), eq("key-123")))
+                .thenReturn(resp);
+
+        mockMvc.perform(post("/api/tienda/comprar")
+                        .header("Idempotency-Key", "key-123")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.codigoOrden", is("ORD-IDEM-1")));
+
+        com.software.territoriodeninos.security.TiendaRateLimitService rl =
+                new com.software.territoriodeninos.security.TiendaRateLimitService();
+        tiendaPublicaController.setRateLimitService(rl);
+        for (int i = 0; i < com.software.territoriodeninos.security.TiendaRateLimitService.MAX_COMPRAS_POR_MINUTO; i++) {
+            mockMvc.perform(post("/api/tienda/comprar")
+                            .header("Idempotency-Key", "key-123")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isCreated());
+        }
+        mockMvc.perform(post("/api/tienda/comprar")
+                        .header("Idempotency-Key", "key-123")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    @DisplayName("POST /api/tienda/pagos/webhook - Confirma orden delegando firma HMAC al servicio")
+    void confirmarPagoWebhook_Retorna200() throws Exception {
+        CompraOnlineResponseDTO resp = new CompraOnlineResponseDTO(
+                50L, "ORD-WH-1", "1098765432", "Carlos Mendoza",
+                "carlos@gmail.com", BigDecimal.valueOf(15000), BigDecimal.ZERO,
+                BigDecimal.valueOf(15000), MetodoPago.NEQUI, LocalDateTime.now(), List.of()
+        );
+        when(tiendaService.confirmarPagoWebhook(any(), eq("sig-hmac"))).thenReturn(resp);
+
+        mockMvc.perform(post("/api/tienda/pagos/webhook")
+                        .header("X-Webhook-Signature", "sig-hmac")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigoOrden\":\"ORD-WH-1\",\"estado\":\"APROBADO\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.codigoOrden", is("ORD-WH-1")));
+    }
 }

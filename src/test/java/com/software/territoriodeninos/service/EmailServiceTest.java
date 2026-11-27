@@ -58,4 +58,28 @@ public class EmailServiceTest {
 
         verify(mailSender).send(any(SimpleMailMessage.class));
     }
+
+    @Test
+    @DisplayName("Sanitiza saltos de línea en cabeceras de correo y asunto para prevenir inyección SMTP")
+    void sanitizaCabecerasEnCorreoYAsunto() {
+        emailService.enviarCorreoRecuperacion("user@test.com\r\nBcc: evil@attacker.com", "https://tdn.com/reset");
+        emailService.enviarBoletasCompraOnline(
+                "cliente@test.com\nX-Injected: 1",
+                "Ana",
+                "ORD-123\r\nBcc: spy@evil.com",
+                java.util.List.of()
+        );
+
+        ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, times(2)).send(captor.capture());
+        var enviados = captor.getAllValues();
+
+        assertEquals("user@test.comBcc: evil@attacker.com", enviados.get(0).getTo()[0]);
+        assertFalse(enviados.get(0).getTo()[0].contains("\r"));
+        assertFalse(enviados.get(0).getTo()[0].contains("\n"));
+
+        assertEquals("cliente@test.comX-Injected: 1", enviados.get(1).getTo()[0]);
+        assertFalse(enviados.get(1).getSubject().contains("\r"));
+        assertFalse(enviados.get(1).getSubject().contains("\n"));
+    }
 }
