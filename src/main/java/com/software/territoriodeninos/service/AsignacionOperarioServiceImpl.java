@@ -110,7 +110,10 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
     @Override
     @Transactional(readOnly = true)
     public List<AsignacionResponseDTO> obtenerActivas() {
+        String correoSoloPropio = resolverCorreoOperarioRestringido();
         return asignacionRepository.findByEstado(EstadoAsignacion.ACTIVA).stream()
+                .filter(a -> correoSoloPropio == null
+                        || (a.getUsuario() != null && correoSoloPropio.equalsIgnoreCase(a.getUsuario().getCorreo())))
                 .map(this::mapToDTO)
                 .toList();
     }
@@ -118,11 +121,26 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
     @Override
     @Transactional(readOnly = true)
     public AsignacionResponseDTO obtenerActivaPorOperario(Long usuarioId) {
-        ensureUsuarioExists(usuarioId);
         validarAccesoOperario(usuarioId);
+        ensureUsuarioExists(usuarioId);
         AsignacionOperario asignacion = asignacionRepository.findByUsuarioIdAndEstado(usuarioId, EstadoAsignacion.ACTIVA)
                 .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró una asignación activa para el operario con ID: " + usuarioId));
         return mapToDTO(asignacion);
+    }
+
+    private String resolverCorreoOperarioRestringido() {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+            return null;
+        }
+        boolean esOperario = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_OPERARIO".equals(a.getAuthority()));
+        boolean esRolAmplio = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority())
+                        || "ROLE_COORDINADOR".equals(a.getAuthority())
+                        || "ROLE_TAQUILLERO".equals(a.getAuthority()));
+        return (esOperario && !esRolAmplio) ? auth.getName() : null;
     }
 
     private void validarAccesoOperario(Long usuarioId) {
@@ -131,7 +149,9 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
             boolean esOperario = auth.getAuthorities().stream()
                     .anyMatch(a -> "ROLE_OPERARIO".equals(a.getAuthority()));
             boolean esAdminOTaquillero = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority()) || "ROLE_TAQUILLERO".equals(a.getAuthority()));
+                    .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority())
+                            || "ROLE_TAQUILLERO".equals(a.getAuthority())
+                            || "ROLE_COORDINADOR".equals(a.getAuthority()));
             if (esOperario && !esAdminOTaquillero) {
                 Usuario usuarioAuth = usuarioRepository.findByCorreo(auth.getName()).orElse(null);
                 if (usuarioAuth != null && !usuarioAuth.getId().equals(usuarioId)) {
@@ -144,10 +164,13 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
     @Override
     @Transactional(readOnly = true)
     public List<AsignacionResponseDTO> obtenerActivasPorAtraccion(Long atraccionId) {
+        String correoSoloPropio = resolverCorreoOperarioRestringido();
         if (!atraccionRepository.existsById(atraccionId)) {
             throw new RecursoNoEncontradoException("Atracción no encontrada con ID: " + atraccionId);
         }
         return asignacionRepository.findByAtraccionIdAndEstado(atraccionId, EstadoAsignacion.ACTIVA).stream()
+                .filter(a -> correoSoloPropio == null
+                        || (a.getUsuario() != null && correoSoloPropio.equalsIgnoreCase(a.getUsuario().getCorreo())))
                 .map(this::mapToDTO)
                 .toList();
     }
@@ -179,7 +202,8 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
     }
 
     private Atraccion findAndValidateAtraccionActiva(Long atraccionId) {
-        Atraccion atraccion = atraccionRepository.findById(atraccionId)
+        Atraccion atraccion = atraccionRepository.findByIdForUpdate(atraccionId)
+                .or(() -> atraccionRepository.findById(atraccionId))
                 .orElseThrow(() -> new RecursoNoEncontradoException("Atracción no encontrada con ID: " + atraccionId));
 
         if (atraccion.getEstado() != EstadoAtraccion.ACTIVO) {

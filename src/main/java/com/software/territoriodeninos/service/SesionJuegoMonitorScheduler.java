@@ -31,7 +31,7 @@ public class SesionJuegoMonitorScheduler {
     @Transactional
     public void monitorearSesionesPreExpiracion() {
         LocalDateTime now = LocalDateTime.now();
-        List<SesionJuego> sesionesEnCurso = sesionJuegoRepository.findByEstadoSesion(EstadoSesionJuego.EN_CURSO);
+        List<SesionJuego> sesionesEnCurso = sesionJuegoRepository.findEnCursoConVencimientoHasta(now.plusSeconds(120));
 
         for (SesionJuego sesion : sesionesEnCurso) {
             if (sesion.getHoraFin() == null) {
@@ -39,46 +39,34 @@ public class SesionJuegoMonitorScheduler {
             }
 
             long segundosRestantes = Duration.between(now, sesion.getHoraFin()).toSeconds();
+            Long atraccionId = sesion.getAtraccion().getId();
 
             // Umbral de 2 minutos (120 segundos) para pre-expiración (HU-30.01 / HU-30.02)
             if (segundosRestantes <= 120 && segundosRestantes > 0 && Boolean.FALSE.equals(sesion.getAlertaPreExpiracionEnviada())) {
-                sesion.setAlertaPreExpiracionEnviada(true);
-                sesionJuegoRepository.save(sesion);
+                if (sesionJuegoRepository.marcarAlertaPreExpiracionSiEnCurso(sesion.getId()) > 0) {
+                    sesion.setAlertaPreExpiracionEnviada(true);
+                    SesionJuegoResponseDTO sesionDTO = operacionService.mapearSesionResponse(sesion);
+                    ejecutarDespuesDeCommit(() -> webSocketPublisher.publicarAlertaPreExpiracion(atraccionId, sesionDTO));
 
-                SesionJuegoResponseDTO sesionDTO = operacionService.mapearSesionResponse(sesion);
-                webSocketPublisher.publicarAlertaPreExpiracion(sesion.getAtraccion().getId(), sesionDTO);
-
-                log.info("Alerta pre-expiración emitida para sesión ID #{} (Menor: {}, {}s restantes)",
-                        sesion.getId(),
-                        sesion.getMenor() != null ? sesion.getMenor().getNombreCompleto() : "N/A",
-                        segundosRestantes);
+                    log.info("Alerta pre-expiración emitida para sesión ID #{} ({}s restantes)",
+                            sesion.getId(), segundosRestantes);
+                }
             }
 
-            // Expiración exacta en 00:00 (HU-31.01) y cálculo de tolerancia/exceso (HU-31.02)
-            if (segundosRestantes <= 0) {
-                if (Boolean.FALSE.equals(sesion.getAlertaExpiracionEnviada())) {
+            // Expiración exacta en 00:00 (HU-31.01); el exceso se calcula dinámicamente sin escribir cada 5s
+            if (segundosRestantes <= 0 && Boolean.FALSE.equals(sesion.getAlertaExpiracionEnviada())) {
+                if (sesionJuegoRepository.marcarAlertaExpiracionSiEnCurso(sesion.getId()) > 0) {
                     sesion.setAlertaExpiracionEnviada(true);
-                    sesionJuegoRepository.save(sesion);
-
                     SesionJuegoResponseDTO sesionDTO = operacionService.mapearSesionResponse(sesion);
-                    webSocketPublisher.publicarTiempoExpirado(sesion.getAtraccion().getId(), sesionDTO, null);
+                    ejecutarDespuesDeCommit(() -> webSocketPublisher.publicarTiempoExpirado(atraccionId, sesionDTO, null));
 
-                    log.info("Tiempo expirado (00:00) emitido para sesión ID #{} (Menor: {})",
-                            sesion.getId(),
-                            sesion.getMenor() != null ? sesion.getMenor().getNombreCompleto() : "N/A");
-                }
-
-                int toleranciaMin = sesion.getAtraccion().getToleranciaMinutos() != null ? sesion.getAtraccion().getToleranciaMinutos() : 0;
-                long segundosDespuesFin = Math.abs(segundosRestantes);
-                long segundosTolerancia = toleranciaMin * 60L;
-                if (segundosDespuesFin > segundosTolerancia) {
-                    int exceso = (int) (segundosDespuesFin - segundosTolerancia);
-                    if (!Integer.valueOf(exceso).equals(sesion.getSegundosExceso())) {
-                        sesion.setSegundosExceso(exceso);
-                        sesionJuegoRepository.save(sesion);
-                    }
+                    log.info("Tiempo expirado (00:00) emitido para sesión ID #{}", sesion.getId());
                 }
             }
         }
+    }
+
+    private void ejecutarDespuesDeCommit(Runnable accion) {
+        com.software.territoriodeninos.util.TransaccionUtil.ejecutarDespuesDeCommit(accion);
     }
 }

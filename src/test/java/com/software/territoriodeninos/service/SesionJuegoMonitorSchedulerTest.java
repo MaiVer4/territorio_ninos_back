@@ -125,34 +125,43 @@ class SesionJuegoMonitorSchedulerTest {
     }
 
     @Test
-    @DisplayName("monitorearSesionesPreExpiracion - Emite alerta WebSocket cuando restan <= 120 segundos y marca alertaEnviada")
+    @DisplayName("monitorearSesionesPreExpiracion - Emite alerta WebSocket con actualización dirigida sin save() cuando restan <= 120s")
     void monitorearSesionesPreExpiracion_emiteAlertaCuandoRestanMenosDe120Segundos() {
-        when(sesionJuegoRepository.findByEstadoSesion(EstadoSesionJuego.EN_CURSO))
+        when(sesionJuegoRepository.findEnCursoConVencimientoHasta(any(LocalDateTime.class)))
                 .thenReturn(List.of(sesionCercanaAExpirar, sesionConMuchoTiempo, sesionYaAlertada));
-
+        when(sesionJuegoRepository.marcarAlertaPreExpiracionSiEnCurso(100L)).thenReturn(1);
         when(operacionService.mapearSesionResponse(sesionCercanaAExpirar)).thenReturn(responseDTO);
 
         scheduler.monitorearSesionesPreExpiracion();
 
-        // Verifica que se haya marcado como alertada y guardado
         assertTrue(sesionCercanaAExpirar.getAlertaPreExpiracionEnviada());
-        verify(sesionJuegoRepository).save(sesionCercanaAExpirar);
-
-        // Verifica emisión por WebSocket
+        verify(sesionJuegoRepository).marcarAlertaPreExpiracionSiEnCurso(100L);
+        verify(sesionJuegoRepository, never()).save(any());
         verify(webSocketPublisher).publicarAlertaPreExpiracion(eq(1L), any(SesionJuegoResponseDTO.class));
 
-        // Las otras sesiones no debieron guardarse ni emitir alertas
-        verify(sesionJuegoRepository, never()).save(sesionConMuchoTiempo);
-        verify(sesionJuegoRepository, never()).save(sesionYaAlertada);
+        verify(sesionJuegoRepository, never()).marcarAlertaPreExpiracionSiEnCurso(101L);
+        verify(sesionJuegoRepository, never()).marcarAlertaPreExpiracionSiEnCurso(102L);
     }
 
     @Test
-    @DisplayName("monitorearSesionesPreExpiracion - Emite TiempoExpiradoEvent en 00:00 y calcula segundos de exceso tras tolerancia (HU-31.01 / HU-31.02)")
-    void monitorearSesionesPreExpiracion_emiteTiempoExpiradoYCalculaExceso() {
-        LocalDateTime now = LocalDateTime.now();
-        atraccion.setToleranciaMinutos(5); // 5 minutos = 300 segundos
+    @DisplayName("monitorearSesionesPreExpiracion - No emite alerta WebSocket si la sesión ya fue pausada o finalizada concurrentemente")
+    void monitorearSesionesPreExpiracion_concurrenciaNoEmiteSiActualizacionRetornaCero() {
+        when(sesionJuegoRepository.findEnCursoConVencimientoHasta(any(LocalDateTime.class)))
+                .thenReturn(List.of(sesionCercanaAExpirar));
+        when(sesionJuegoRepository.marcarAlertaPreExpiracionSiEnCurso(100L)).thenReturn(0);
 
-        // Sesión finalizó hace 400 segundos (excede la tolerancia por 100 segundos)
+        scheduler.monitorearSesionesPreExpiracion();
+
+        verify(sesionJuegoRepository, never()).save(any());
+        verify(webSocketPublisher, never()).publicarAlertaPreExpiracion(any(), any());
+    }
+
+    @Test
+    @DisplayName("monitorearSesionesPreExpiracion - Emite TiempoExpiradoEvent en 00:00 sin escribir segundosExceso cada 5s")
+    void monitorearSesionesPreExpiracion_emiteTiempoExpiradoSinSavePeriodico() {
+        LocalDateTime now = LocalDateTime.now();
+        atraccion.setToleranciaMinutos(5);
+
         SesionJuego sesionExpirada = SesionJuego.builder()
                 .id(200L)
                 .atraccion(atraccion)
@@ -166,18 +175,16 @@ class SesionJuegoMonitorSchedulerTest {
                 .segundosExceso(0)
                 .build();
 
-        when(sesionJuegoRepository.findByEstadoSesion(EstadoSesionJuego.EN_CURSO))
+        when(sesionJuegoRepository.findEnCursoConVencimientoHasta(any(LocalDateTime.class)))
                 .thenReturn(List.of(sesionExpirada));
-
+        when(sesionJuegoRepository.marcarAlertaExpiracionSiEnCurso(200L)).thenReturn(1);
         when(operacionService.mapearSesionResponse(sesionExpirada)).thenReturn(responseDTO);
 
         scheduler.monitorearSesionesPreExpiracion();
 
-        // Verifica emisión de evento WebSocket Tiempo Expirado (HU-31.01)
+        verify(sesionJuegoRepository).marcarAlertaExpiracionSiEnCurso(200L);
+        verify(sesionJuegoRepository, never()).save(any());
         verify(webSocketPublisher).publicarTiempoExpirado(eq(1L), any(), isNull());
         assertTrue(sesionExpirada.getAlertaExpiracionEnviada());
-
-        // Verifica cálculo de exceso: 400s - 300s = 100s (HU-31.02)
-        assertTrue(sesionExpirada.getSegundosExceso() >= 99);
     }
 }

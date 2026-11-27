@@ -41,7 +41,8 @@ public class ReporteAtraccionServiceImpl implements ReporteAtraccionService {
         Usuario reportador = authenticatedUserProvider.resolverUsuario(auth)
                 .orElseThrow(() -> new ReglaNegocioException("Usuario autenticado no válido para crear el reporte"));
 
-        Atraccion atraccion = atraccionRepository.findById(request.atraccionId())
+        Atraccion atraccion = atraccionRepository.findByIdForUpdate(request.atraccionId())
+                .or(() -> atraccionRepository.findById(request.atraccionId()))
                 .orElseThrow(() -> new RecursoNoEncontradoException("Atracción no encontrada con ID: " + request.atraccionId()));
 
         boolean desactivar = Boolean.TRUE.equals(request.desactivarAtraccion());
@@ -96,6 +97,13 @@ public class ReporteAtraccionServiceImpl implements ReporteAtraccionService {
         ReporteAtraccion reporte = reporteAtraccionRepository.findWithRelationsById(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Reporte de atracción no encontrado con ID: " + id));
 
+        if (reporte.getEstado() == EstadoReporteAtraccion.RESUELTO
+                && request.estado() != EstadoReporteAtraccion.RESUELTO) {
+            throw new ReglaNegocioException(
+                    "Un reporte en estado RESUELTO no puede retroceder al estado " + request.estado() + "."
+            );
+        }
+
         reporte.setEstado(request.estado());
         if (request.observacionesResolucion() != null && !request.observacionesResolucion().isBlank()) {
             reporte.setObservacionesResolucion(request.observacionesResolucion().trim());
@@ -105,8 +113,12 @@ public class ReporteAtraccionServiceImpl implements ReporteAtraccionService {
             reporte.setFechaResolucion(LocalDateTime.now());
             reporte.setUsuarioResuelve(usuario);
             if (Boolean.TRUE.equals(request.reactivarAtraccion()) && reporte.getAtraccion() != null) {
+                Long atraccionId = reporte.getAtraccion().getId();
+                Atraccion atraccion = atraccionRepository.findByIdForUpdate(atraccionId)
+                        .or(() -> atraccionRepository.findById(atraccionId))
+                        .orElse(reporte.getAtraccion());
                 long otrosPendientes = reporteAtraccionRepository.countByAtraccionIdAndEstadoNotAndIdNot(
-                        reporte.getAtraccion().getId(),
+                        atraccionId,
                         EstadoReporteAtraccion.RESUELTO,
                         reporte.getId()
                 );
@@ -115,8 +127,8 @@ public class ReporteAtraccionServiceImpl implements ReporteAtraccionService {
                             "No se puede reactivar la atracción porque aún tiene " + otrosPendientes + " reporte(s) pendiente(s) de resolución."
                     );
                 }
-                atraccionService.cambiarEstado(reporte.getAtraccion().getId(), EstadoAtraccion.ACTIVO.name());
-                reporte.getAtraccion().setEstado(EstadoAtraccion.ACTIVO);
+                atraccionService.cambiarEstado(atraccionId, EstadoAtraccion.ACTIVO.name());
+                atraccion.setEstado(EstadoAtraccion.ACTIVO);
             }
         }
 

@@ -42,8 +42,11 @@ public class OperacionController implements OperacionApi {
     @Override
     @GetMapping("/cola/{atraccionId}")
     @PreAuthorize("hasAnyRole('OPERARIO', 'COORDINADOR', 'TAQUILLERO', 'ADMINISTRADOR')")
-    public ResponseEntity<ColaAtraccionResponseDTO> obtenerCola(@PathVariable Long atraccionId) {
-        return ResponseEntity.ok(operacionService.obtenerCola(atraccionId));
+    public ResponseEntity<ColaAtraccionResponseDTO> obtenerCola(
+            @PathVariable Long atraccionId,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(operacionService.obtenerCola(atraccionId, authentication));
     }
 
     @Override
@@ -102,8 +105,11 @@ public class OperacionController implements OperacionApi {
     @Override
     @GetMapping("/sincronizar/{atraccionId}")
     @PreAuthorize("hasAnyRole('OPERARIO', 'COORDINADOR', 'TAQUILLERO', 'ADMINISTRADOR')")
-    public ResponseEntity<SincronizacionRelojResponseDTO> sincronizarReloj(@PathVariable Long atraccionId) {
-        return ResponseEntity.ok(operacionService.sincronizarReloj(atraccionId));
+    public ResponseEntity<SincronizacionRelojResponseDTO> sincronizarReloj(
+            @PathVariable Long atraccionId,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(operacionService.sincronizarReloj(atraccionId, authentication));
     }
 
     @Override
@@ -149,14 +155,7 @@ public class OperacionController implements OperacionApi {
         if (request == null) {
             return "127.0.0.1";
         }
-        String ip = null;
-        String xf = request.getHeader("X-Forwarded-For");
-        if (xf != null && !xf.isBlank()) {
-            ip = xf.split(",")[0].trim();
-        }
-        if (ip == null || ip.isBlank()) {
-            ip = request.getRemoteAddr();
-        }
+        String ip = request.getRemoteAddr();
         if (ip == null || ip.isBlank()) {
             return "127.0.0.1";
         }

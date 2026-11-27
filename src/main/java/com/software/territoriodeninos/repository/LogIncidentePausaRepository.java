@@ -10,9 +10,7 @@ import java.util.Optional;
 @Repository
 public interface LogIncidentePausaRepository extends JpaRepository<LogIncidentePausa, Long> {
 
-    List<LogIncidentePausa> findBySesionJuegoIdOrderByFechaInicioPausaDesc(Long sesionJuegoId);
-
-    Optional<LogIncidentePausa> findFirstBySesionJuegoIdAndFechaFinPausaIsNullOrderByFechaInicioPausaDesc(Long sesionJuegoId);
+Optional<LogIncidentePausa> findFirstBySesionJuegoIdAndFechaFinPausaIsNullOrderByFechaInicioPausaDesc(Long sesionJuegoId);
 
     /**
      * Consulta incidentes/pausas con filtros opcionales por atracción, tipo de pausa y rango de fechas (HU-41.01, HU-41.04).
@@ -33,6 +31,34 @@ public interface LogIncidentePausaRepository extends JpaRepository<LogIncidenteP
             @org.springframework.data.repository.query.Param("fin") java.time.LocalDateTime fin,
             @org.springframework.data.repository.query.Param("atraccionId") Long atraccionId,
             @org.springframework.data.repository.query.Param("tipoPausa") String tipoPausa
+    );
+
+    @org.springframework.data.jpa.repository.Query(
+        value = """
+            SELECT l FROM LogIncidentePausa l
+            LEFT JOIN FETCH l.atraccion
+            LEFT JOIN FETCH l.operario
+            LEFT JOIN FETCH l.sesionJuego
+            WHERE l.fechaInicioPausa >= :inicio
+              AND l.fechaInicioPausa <= :fin
+              AND (:atraccionId IS NULL OR l.atraccion.id = :atraccionId OR l.sesionJuego.atraccion.id = :atraccionId)
+              AND (:tipoPausa IS NULL OR UPPER(l.tipoPausa) = :tipoPausa)
+            ORDER BY l.fechaInicioPausa DESC
+        """,
+        countQuery = """
+            SELECT COUNT(l) FROM LogIncidentePausa l
+            WHERE l.fechaInicioPausa >= :inicio
+              AND l.fechaInicioPausa <= :fin
+              AND (:atraccionId IS NULL OR l.atraccion.id = :atraccionId OR l.sesionJuego.atraccion.id = :atraccionId)
+              AND (:tipoPausa IS NULL OR UPPER(l.tipoPausa) = :tipoPausa)
+        """
+    )
+    List<LogIncidentePausa> findIncidentesConFiltros(
+            @org.springframework.data.repository.query.Param("inicio") java.time.LocalDateTime inicio,
+            @org.springframework.data.repository.query.Param("fin") java.time.LocalDateTime fin,
+            @org.springframework.data.repository.query.Param("atraccionId") Long atraccionId,
+            @org.springframework.data.repository.query.Param("tipoPausa") String tipoPausa,
+            org.springframework.data.domain.Pageable pageable
     );
 
     /**
