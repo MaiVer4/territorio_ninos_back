@@ -114,25 +114,15 @@ class ConciliacionTurnoServiceTest {
     void testConciliacionDiferenciasMonetarias() {
         when(turnoCajaRepository.findTurnosCerradosPorFiltros(any(), any(), any()))
                 .thenReturn(List.of(turnoCuadrado, turnoSobrante, turnoFaltante));
-        when(usuarioRepository.findById(1L)).thenReturn(Optional.of(cajero));
+        when(usuarioRepository.findAllById(any())).thenReturn(List.of(cajero));
 
-        // Ventas de turnoCuadrado: 1 en efectivo por 50000 y 1 electrónica por 30000
-        Venta v1 = Venta.builder()
-                .id(1L)
-                .metodoPago(MetodoPago.EFECTIVO)
-                .estadoVenta(EstadoVenta.PAGADO)
-                .montoTotal(new BigDecimal("50000.00"))
-                .build();
-        Venta v2 = Venta.builder()
-                .id(2L)
-                .metodoPago(MetodoPago.TARJETA)
-                .estadoVenta(EstadoVenta.PAGADO)
-                .montoTotal(new BigDecimal("30000.00"))
-                .build();
-
-        when(ventaRepository.findByTurnoCajaIdOrderByFechaVentaDesc(101L)).thenReturn(List.of(v1, v2));
-        when(ventaRepository.findByTurnoCajaIdOrderByFechaVentaDesc(102L)).thenReturn(List.of(v1));
-        when(ventaRepository.findByTurnoCajaIdOrderByFechaVentaDesc(103L)).thenReturn(List.of(v1));
+        // Agregaciones SQL de ventas válidas por turno y método de pago
+        List<Object[]> resumenTurnos = new ArrayList<>();
+        resumenTurnos.add(new Object[]{101L, MetodoPago.EFECTIVO, new BigDecimal("50000.00"), 1L});
+        resumenTurnos.add(new Object[]{101L, MetodoPago.TARJETA, new BigDecimal("30000.00"), 1L});
+        resumenTurnos.add(new Object[]{102L, MetodoPago.EFECTIVO, new BigDecimal("50000.00"), 1L});
+        resumenTurnos.add(new Object[]{103L, MetodoPago.EFECTIVO, new BigDecimal("50000.00"), 1L});
+        when(ventaRepository.sumarVentasValidasPorTurnos(any())).thenReturn(resumenTurnos);
 
         List<ReporteTurnoDTO> reportes = conciliacionTurnoService.obtenerReporteTurnos(null, null, null);
 
@@ -217,15 +207,11 @@ class ConciliacionTurnoServiceTest {
         when(sesionJuegoRepository.findMetricasUsoPorAtraccion(any(), any()))
                 .thenReturn(mockMetricas);
 
-        // Horas: 2 sesiones a las 15:xx y 1 sesión a las 10:xx -> Hora pico 15:00 - 16:00
-        LocalDateTime hoy15 = LocalDateTime.now().withHour(15).withMinute(10);
-        LocalDateTime hoy15b = LocalDateTime.now().withHour(15).withMinute(40);
-        LocalDateTime hoy10 = LocalDateTime.now().withHour(10).withMinute(15);
+        // Horas agregadas en SQL: 2 sesiones a las 15:xx y 1 sesión a las 10:xx -> Hora pico 15:00 - 16:00
         List<Object[]> mockHoras = new ArrayList<>();
-        mockHoras.add(new Object[]{1L, hoy15});
-        mockHoras.add(new Object[]{1L, hoy15b});
-        mockHoras.add(new Object[]{1L, hoy10});
-        when(sesionJuegoRepository.findHorasInicioPorPeriodo(any(), any()))
+        mockHoras.add(new Object[]{1L, 15, 2L});
+        mockHoras.add(new Object[]{1L, 10, 1L});
+        when(sesionJuegoRepository.countSesionesPorAtraccionYHora(any(), any()))
                 .thenReturn(mockHoras);
 
         LocalDateTime inicio = LocalDateTime.now().minusHours(5);

@@ -8,20 +8,27 @@ import com.software.territoriodeninos.dto.ReporteTurnoDTO;
 import com.software.territoriodeninos.dto.ResumenIncidentesAuditoriaDTO;
 import com.software.territoriodeninos.dto.RotacionAtraccionDTO;
 import com.software.territoriodeninos.exception.ReglaNegocioException;
+import com.software.territoriodeninos.util.TipoReporteExportacion;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
+import org.apache.commons.csv.QuoteMode;
 import org.springframework.stereotype.Service;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 
@@ -32,6 +39,7 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
 
     private static final DateTimeFormatter FECHA_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final Locale LOCALE_CO = Locale.of("es", "CO");
+    private static final long MAX_RANGO_DIAS = 366L;
 
     private final ConciliacionTurnoService conciliacionTurnoService;
     private final AuditoriaOperacionService auditoriaOperacionService;
@@ -39,7 +47,7 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
 
     @Override
     public byte[] exportarPdf(String tipoReporte, LocalDateTime inicio, LocalDateTime fin, Long usuarioId, Long atraccionId) {
-        String tipo = tipoReporte != null ? tipoReporte.toUpperCase().trim() : "TURNOS";
+        TipoReporteExportacion tipo = validarTipoYRango(tipoReporte, inicio, fin);
 
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
             Document document = new Document(PageSize.A4.rotate(), 25, 25, 25, 25);
@@ -48,12 +56,12 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
             document.open();
 
             // Encabezado institucional dinámico (HU-39.02)
-            agregarEncabezadoInstitucional(document, tipo);
+            agregarEncabezadoInstitucional(document, tipo.name());
 
             switch (tipo) {
-                case "ROTACION" -> generarTablaPdfRotacion(document, inicio, fin);
-                case "INCIDENTES" -> generarTablaPdfIncidentes(document, inicio, fin, atraccionId);
-                default -> generarTablaPdfTurnos(document, inicio, fin, usuarioId);
+                case ROTACION -> generarTablaPdfRotacion(document, inicio, fin);
+                case INCIDENTES -> generarTablaPdfIncidentes(document, inicio, fin, atraccionId);
+                case TURNOS -> generarTablaPdfTurnos(document, inicio, fin, usuarioId);
             }
 
             document.close();
@@ -66,7 +74,7 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
 
     @Override
     public byte[] exportarCsv(String tipoReporte, LocalDateTime inicio, LocalDateTime fin, Long usuarioId, Long atraccionId) {
-        String tipo = tipoReporte != null ? tipoReporte.toUpperCase().trim() : "TURNOS";
+        TipoReporteExportacion tipo = validarTipoYRango(tipoReporte, inicio, fin);
 
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
             // Marca UTF-8 BOM para compatibilidad nativa con Microsoft Excel (HU-39.04)
@@ -76,9 +84,9 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
             PrintWriter pw = new PrintWriter(sw);
 
             switch (tipo) {
-                case "ROTACION" -> generarCsvRotacion(pw, inicio, fin);
-                case "INCIDENTES" -> generarCsvIncidentes(pw, inicio, fin, atraccionId);
-                default -> generarCsvTurnos(pw, inicio, fin, usuarioId);
+                case ROTACION -> generarCsvRotacion(pw, inicio, fin);
+                case INCIDENTES -> generarCsvIncidentes(pw, inicio, fin, atraccionId);
+                case TURNOS -> generarCsvTurnos(pw, inicio, fin, usuarioId);
             }
 
             pw.flush();
@@ -88,6 +96,19 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
             log.error("Error al exportar reporte CSV [{}]: {}", tipo, ex.getMessage(), ex);
             throw new ReglaNegocioException("Error al generar el archivo CSV.");
         }
+    }
+
+    private TipoReporteExportacion validarTipoYRango(String tipoReporte, LocalDateTime inicio, LocalDateTime fin) {
+        TipoReporteExportacion tipo = TipoReporteExportacion.fromString(tipoReporte);
+        if (inicio != null && fin != null) {
+            if (inicio.isAfter(fin)) {
+                throw new ReglaNegocioException("La fecha de inicio no puede ser posterior a la fecha de fin.");
+            }
+            if (ChronoUnit.DAYS.between(inicio, fin) > MAX_RANGO_DIAS) {
+                throw new ReglaNegocioException("El rango máximo permitido para exportación es de " + MAX_RANGO_DIAS + " días.");
+            }
+        }
+        return tipo;
     }
 
     // ==========================================
@@ -127,6 +148,7 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
 
         String[] headers = {"ID", "Cajero", "Apertura", "Cierre", "Base", "Ventas Efec.", "Esperado", "Reportado", "Estado"};
         agregarEncabezadosTabla(table, headers);
+        table.setHeaderRows(1);
 
         BigDecimal totalEsperadoSum = BigDecimal.ZERO;
         BigDecimal totalReportadoSum = BigDecimal.ZERO;
@@ -182,6 +204,7 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
 
         String[] headers = {"ID", "Atracción", "Tipo", "Capacidad", "Usos", "Ingresos Brutos", "% Ocupación", "Hora Pico"};
         agregarEncabezadosTabla(table, headers);
+        table.setHeaderRows(1);
 
         Font fontBody = FontFactory.getFont(FontFactory.HELVETICA, 8, Color.BLACK);
         long totalUsosSum = 0;
@@ -235,6 +258,7 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
 
         String[] headers = {"ID", "Atracción", "Tipo Parada", "Motivo", "Operario", "Inicio", "Duración (min)"};
         agregarEncabezadosTabla(table, headers);
+        table.setHeaderRows(1);
 
         Font fontBody = FontFactory.getFont(FontFactory.HELVETICA, 8, Color.BLACK);
 
@@ -292,70 +316,89 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
         if (valor == null) {
             return "";
         }
-        String limpio = valor.replace("\r", " ").replace("\n", " ").replace("\"", "\"\"");
+        String limpio = valor.replace('\r', ' ').replace('\n', ' ')
+                .replaceAll("[\\x00-\\x1F\\x7F]", "");
         String stripped = limpio.stripLeading();
         if (!stripped.isEmpty()) {
             char c = stripped.charAt(0);
-            if (c == '=' || c == '+' || c == '-' || c == '@' || c == '|' || c == '%' || c == '\t') {
+            if (c == '=' || c == '+' || c == '-' || c == '@' || c == '|' || c == '%') {
                 limpio = "'" + limpio;
             }
         }
         return limpio;
     }
 
+    private BigDecimal escalarMoneda(BigDecimal valor) {
+        return (valor != null ? valor : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal escalarDouble(Double valor) {
+        return BigDecimal.valueOf(valor != null ? valor : 0.0).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private CSVFormat construirFormatoCsv() {
+        return CSVFormat.DEFAULT.builder()
+                .setDelimiter(';')
+                .setQuoteMode(QuoteMode.NON_NUMERIC)
+                .setRecordSeparator("\n")
+                .build();
+    }
+
     // ==========================================
     // METODOS DE EXPORTACION CSV
     // ==========================================
 
-    private void generarCsvTurnos(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin, Long usuarioId) {
+    private void generarCsvTurnos(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin, Long usuarioId) throws IOException {
         List<ReporteTurnoDTO> turnos = conciliacionTurnoService.obtenerReporteTurnos(inicio, fin, usuarioId);
 
         pw.println("ID_TURNO;CAJERO;FECHA_APERTURA;FECHA_CIERRE;BASE_INICIAL;VENTAS_EFECTIVO;VENTAS_ELECTRONICO;TOTAL_ESPERADO;MONTO_REPORTADO;DIFERENCIA;ESTADO_CONCILIACION");
-
+        CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv());
         for (ReporteTurnoDTO t : turnos) {
-            pw.printf(Locale.US, "%d;\"%s\";\"%s\";\"%s\";%.2f;%.2f;%.2f;%.2f;%.2f;%.2f;\"%s\"%n",
+            printer.printRecord(
                     t.turnoId(),
                     sanitizarCeldaCsv(t.nombreCajero()),
                     t.fechaApertura() != null ? t.fechaApertura().format(FECHA_FMT) : "",
                     t.fechaCierre() != null ? t.fechaCierre().format(FECHA_FMT) : "",
-                    t.baseInicial(),
-                    t.ventasEfectivoSistema(),
-                    t.ventasElectronicoSistema(),
-                    t.totalEsperadoEfectivo(),
-                    t.montoFisicoDeclarado(),
-                    t.diferencia(),
+                    escalarMoneda(t.baseInicial()),
+                    escalarMoneda(t.ventasEfectivoSistema()),
+                    escalarMoneda(t.ventasElectronicoSistema()),
+                    escalarMoneda(t.totalEsperadoEfectivo()),
+                    escalarMoneda(t.montoFisicoDeclarado()),
+                    escalarMoneda(t.diferencia()),
                     t.estadoConciliacion() != null ? t.estadoConciliacion().name() : ""
             );
         }
+        printer.flush();
     }
 
-    private void generarCsvRotacion(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin) {
+    private void generarCsvRotacion(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin) throws IOException {
         List<RotacionAtraccionDTO> rotacion = conciliacionTurnoService.obtenerRotacionAtracciones(inicio, fin, "MENSUAL", "USOS");
 
         pw.println("ID_ATRACCION;NOMBRE;TIPO;CAPACIDAD_MAXIMA;TOTAL_USOS;INGRESOS_BRUTOS;TIEMPO_PROMEDIO_MIN;PORCENTAJE_OCUPACION;HORA_PICO");
-
+        CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv());
         for (RotacionAtraccionDTO r : rotacion) {
-            pw.printf(Locale.US, "%d;\"%s\";\"%s\";%d;%d;%.2f;%.2f;%.2f;\"%s\"%n",
+            printer.printRecord(
                     r.atraccionId(),
                     sanitizarCeldaCsv(r.nombreAtraccion()),
                     r.tipoAtraccion() != null ? r.tipoAtraccion().name() : "",
                     r.capacidadMaxima(),
                     r.cantidadTotalUsos(),
-                    r.ingresosBrutos(),
-                    r.tiempoPromedioMinutos(),
-                    r.porcentajeOcupacion(),
+                    escalarMoneda(r.ingresosBrutos()),
+                    escalarDouble(r.tiempoPromedioMinutos()),
+                    escalarDouble(r.porcentajeOcupacion()),
                     sanitizarCeldaCsv(r.horaMayorAfluencia())
             );
         }
+        printer.flush();
     }
 
-    private void generarCsvIncidentes(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin, Long atraccionId) {
+    private void generarCsvIncidentes(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin, Long atraccionId) throws IOException {
         ResumenIncidentesAuditoriaDTO resumen = auditoriaOperacionService.consultarIncidentes(inicio, fin, atraccionId, null);
 
         pw.println("ID_INCIDENTE;ATRACCION;TIPO_PAUSA;MOTIVO;OPERARIO;FECHA_INICIO;FECHA_FIN;DURACION_SEGUNDOS;DURACION_MINUTOS");
-
+        CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv());
         for (IncidenteDetalleDTO inc : resumen.incidentes()) {
-            pw.printf(Locale.US, "%d;\"%s\";\"%s\";\"%s\";\"%s\";\"%s\";\"%s\";%d;%.2f%n",
+            printer.printRecord(
                     inc.incidenteId(),
                     sanitizarCeldaCsv(inc.atraccionNombre()),
                     sanitizarCeldaCsv(inc.tipoPausa()),
@@ -364,8 +407,9 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
                     inc.fechaInicioPausa() != null ? inc.fechaInicioPausa().format(FECHA_FMT) : "",
                     inc.fechaFinPausa() != null ? inc.fechaFinPausa().format(FECHA_FMT) : "",
                     inc.duracionSegundos(),
-                    inc.duracionMinutos()
+                    escalarDouble(inc.duracionMinutos())
             );
         }
+        printer.flush();
     }
 }

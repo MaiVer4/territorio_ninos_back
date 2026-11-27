@@ -93,6 +93,8 @@ public interface TurnoCajaApi {
     })
     ResponseEntity<List<TurnoCajaResponseDTO>> obtenerHistorialTurnos(
             @Parameter(description = "Fecha de consulta en formato YYYY-MM-DD", example = "2026-10-25")
-            @RequestParam(required = false) String fecha
+            @RequestParam(required = false) String fecha,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     );
 }

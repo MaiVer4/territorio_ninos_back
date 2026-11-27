@@ -187,6 +187,14 @@ class ReporteControllerTest {
     }
 
     @Test
+    @DisplayName("GET /api/reportes/exportar/csv debe rechazar tipoReporte inválido con 400")
+    void testExportarCsv_TipoInvalido_Retorna400() throws Exception {
+        mockMvc.perform(get("/api/reportes/exportar/csv")
+                        .param("tipoReporte", "HACK\r\nHeader"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("GET /api/reportes/graficos/horas-pico debe retornar dataset de afluencia (HU-40.04)")
     void testObtenerHorasPico() throws Exception {
         com.software.territoriodeninos.dto.GraficoTendenciaDTO grafico = com.software.territoriodeninos.dto.GraficoTendenciaDTO.builder()

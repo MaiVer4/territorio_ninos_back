@@ -40,16 +40,11 @@ class EstadisticasReporteServiceTest {
     @Test
     @DisplayName("Debe agregar horas pico en 12 franjas horarias entre 08:00 y 20:00 (HU-40.02)")
     void testObtenerHorasPico() {
-        LocalDateTime h10 = LocalDateTime.now().withHour(10).withMinute(15);
-        LocalDateTime h10b = LocalDateTime.now().withHour(10).withMinute(45);
-        LocalDateTime h16 = LocalDateTime.now().withHour(16).withMinute(30);
-
         List<Object[]> mockHoras = new ArrayList<>();
-        mockHoras.add(new Object[]{1L, h10});
-        mockHoras.add(new Object[]{1L, h10b});
-        mockHoras.add(new Object[]{1L, h16});
+        mockHoras.add(new Object[]{10, 2L});
+        mockHoras.add(new Object[]{16, 1L});
 
-        when(sesionJuegoRepository.findHorasInicioPorPeriodo(any(), any()))
+        when(sesionJuegoRepository.countSesionesPorHoraEnPeriodo(any(), any()))
                 .thenReturn(mockHoras);
 
         GraficoTendenciaDTO grafico = estadisticasReporteService.obtenerHorasPico(null, null);
@@ -99,22 +94,14 @@ class EstadisticasReporteServiceTest {
     @Test
     @DisplayName("Debe generar la evolución diaria de ingresos en los últimos 7 días (HU-40.04)")
     void testObtenerEvolucionIngresosUltimos7Dias() {
-        Venta vHoy = Venta.builder()
-                .id(1L)
-                .fechaVenta(LocalDateTime.now())
-                .montoTotal(new BigDecimal("50000.00"))
-                .estadoVenta(EstadoVenta.PAGADO)
-                .build();
+        LocalDate hoy = LocalDate.now();
+        LocalDate ayer = hoy.minusDays(1);
+        List<Object[]> mockDiario = new ArrayList<>();
+        mockDiario.add(new Object[]{hoy.getYear(), hoy.getMonthValue(), hoy.getDayOfMonth(), new BigDecimal("50000.00"), 1L});
+        mockDiario.add(new Object[]{ayer.getYear(), ayer.getMonthValue(), ayer.getDayOfMonth(), new BigDecimal("30000.00"), 1L});
 
-        Venta vAyer = Venta.builder()
-                .id(2L)
-                .fechaVenta(LocalDateTime.now().minusDays(1))
-                .montoTotal(new BigDecimal("30000.00"))
-                .estadoVenta(EstadoVenta.COMPLETADA)
-                .build();
-
-        when(ventaRepository.findByFechaVentaBetweenOrderByFechaVentaDesc(any(), any()))
-                .thenReturn(List.of(vHoy, vAyer));
+        when(ventaRepository.sumVentasDiariasPorRango(any(), any()))
+                .thenReturn(mockDiario);
 
         GraficoTendenciaDTO grafico = estadisticasReporteService.obtenerEvolucionIngresosUltimos7Dias();
 
@@ -127,21 +114,18 @@ class EstadisticasReporteServiceTest {
     @DisplayName("obtenerDatosGraficos - Calcula evolucionMensual real por semanas del mes sin pesos fabricados")
     void testObtenerDatosGraficos_EvolucionMensualReal() {
         LocalDate hoy = LocalDate.now();
-        Venta vSem1 = Venta.builder()
-                .id(1L)
-                .fechaVenta(hoy.withDayOfMonth(2).atTime(10, 0))
-                .montoTotal(new BigDecimal("45000.00"))
-                .estadoVenta(EstadoVenta.PAGADO)
-                .build();
-        Venta vSem3 = Venta.builder()
-                .id(2L)
-                .fechaVenta(hoy.withDayOfMonth(Math.min(18, hoy.lengthOfMonth())).atTime(14, 0))
-                .montoTotal(new BigDecimal("30000.00"))
-                .estadoVenta(EstadoVenta.COMPLETADA)
-                .build();
+        List<Object[]> mockDiario = new ArrayList<>();
+        mockDiario.add(new Object[]{hoy.getYear(), hoy.getMonthValue(), 2, new BigDecimal("45000.00"), 1L});
+        mockDiario.add(new Object[]{hoy.getYear(), hoy.getMonthValue(), Math.min(18, hoy.lengthOfMonth()), new BigDecimal("30000.00"), 1L});
 
-        when(ventaRepository.findByFechaVentaBetweenOrderByFechaVentaDesc(any(), any()))
-                .thenReturn(List.of(vSem1, vSem3));
+        List<Object[]> mockHoras = new ArrayList<>();
+        mockHoras.add(new Object[]{10, new BigDecimal("45000.00"), 1L});
+        mockHoras.add(new Object[]{14, new BigDecimal("30000.00"), 1L});
+
+        when(ventaRepository.sumVentasPorHoraEnRango(any(), any()))
+                .thenReturn(mockHoras);
+        when(ventaRepository.sumVentasDiariasPorRango(any(), any()))
+                .thenReturn(mockDiario);
         when(ventaRepository.sumVentasPorMetodoPago(any(), any()))
                 .thenReturn(List.of());
 

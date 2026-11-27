@@ -9,6 +9,8 @@ import com.software.territoriodeninos.service.ConciliacionTurnoService;
 import com.software.territoriodeninos.service.EstadisticasReporteService;
 import com.software.territoriodeninos.service.ExportacionReporteService;
 import com.software.territoriodeninos.util.FechaParametroUtil;
+import com.software.territoriodeninos.util.PaginacionUtil;
+import com.software.territoriodeninos.util.TipoReporteExportacion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -36,12 +38,14 @@ public class ReporteController implements ReporteApi {
     public ResponseEntity<List<ReporteTurnoDTO>> obtenerReporteTurnos(
             @RequestParam(required = false) String fechaInicio,
             @RequestParam(required = false) String fechaFin,
-            @RequestParam(required = false) Long usuarioId
+            @RequestParam(required = false) Long usuarioId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     ) {
         LocalDateTime inicio = FechaParametroUtil.parseInicio(fechaInicio, "fechaInicio");
         LocalDateTime fin = FechaParametroUtil.parseFin(fechaFin, "fechaFin");
         List<ReporteTurnoDTO> reporte = conciliacionTurnoService.obtenerReporteTurnos(inicio, fin, usuarioId);
-        return ResponseEntity.ok(reporte);
+        return PaginacionUtil.responderPaginado(reporte, page, size);
     }
 
     @Override
@@ -61,7 +65,9 @@ public class ReporteController implements ReporteApi {
             @RequestParam(required = false) String fechaInicio,
             @RequestParam(required = false) String fechaFin,
             @RequestParam(required = false, defaultValue = "MENSUAL") String periodo,
-            @RequestParam(required = false, defaultValue = "USOS") String criterioOrden
+            @RequestParam(required = false, defaultValue = "USOS") String criterioOrden,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     ) {
         LocalDateTime inicio = FechaParametroUtil.parseInicio(fechaInicio, "fechaInicio");
         LocalDateTime fin = FechaParametroUtil.parseFin(fechaFin, "fechaFin");
@@ -71,7 +77,7 @@ public class ReporteController implements ReporteApi {
                 periodo,
                 criterioOrden
         );
-        return ResponseEntity.ok(rotacion);
+        return PaginacionUtil.responderPaginado(rotacion, page, size);
     }
 
     @Override
@@ -84,13 +90,14 @@ public class ReporteController implements ReporteApi {
             @RequestParam(required = false) Long usuarioId,
             @RequestParam(required = false) Long atraccionId
     ) {
+        TipoReporteExportacion tipo = TipoReporteExportacion.fromString(tipoReporte);
         LocalDateTime inicio = FechaParametroUtil.parseInicio(fechaInicio, "fechaInicio");
         LocalDateTime fin = FechaParametroUtil.parseFin(fechaFin, "fechaFin");
-        byte[] pdfBytes = exportacionReporteService.exportarPdf(tipoReporte, inicio, fin, usuarioId, atraccionId);
+        byte[] pdfBytes = exportacionReporteService.exportarPdf(tipo.name(), inicio, fin, usuarioId, atraccionId);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_PDF);
         headers.setContentDisposition(ContentDisposition.attachment()
-                .filename("reporte_" + tipoReporte.toLowerCase() + ".pdf")
+                .filename("reporte_" + tipo.name().toLowerCase() + ".pdf")
                 .build());
         return new ResponseEntity<>(pdfBytes, headers, HttpStatus.OK);
     }
@@ -105,13 +112,14 @@ public class ReporteController implements ReporteApi {
             @RequestParam(required = false) Long usuarioId,
             @RequestParam(required = false) Long atraccionId
     ) {
+        TipoReporteExportacion tipo = TipoReporteExportacion.fromString(tipoReporte);
         LocalDateTime inicio = FechaParametroUtil.parseInicio(fechaInicio, "fechaInicio");
         LocalDateTime fin = FechaParametroUtil.parseFin(fechaFin, "fechaFin");
-        byte[] csvBytes = exportacionReporteService.exportarCsv(tipoReporte, inicio, fin, usuarioId, atraccionId);
+        byte[] csvBytes = exportacionReporteService.exportarCsv(tipo.name(), inicio, fin, usuarioId, atraccionId);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
         headers.setContentDisposition(ContentDisposition.attachment()
-                .filename("reporte_" + tipoReporte.toLowerCase() + ".csv")
+                .filename("reporte_" + tipo.name().toLowerCase() + ".csv")
                 .build());
         return new ResponseEntity<>(csvBytes, headers, HttpStatus.OK);
     }

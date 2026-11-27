@@ -4,6 +4,7 @@ import com.software.territoriodeninos.dto.AperturaCajaDTO;
 import com.software.territoriodeninos.dto.CierreCajaDTO;
 import com.software.territoriodeninos.dto.TurnoCajaResponseDTO;
 import com.software.territoriodeninos.service.TurnoCajaService;
+import com.software.territoriodeninos.util.PaginacionUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -74,7 +75,7 @@ public class TurnoCajaController implements TurnoCajaApi {
     @PreAuthorize("hasAnyRole('TAQUILLERO', 'ADMINISTRADOR')")
     public ResponseEntity<Map<String, Object>> registrarArqueo(
             @PathVariable Long id,
-            @RequestBody(required = false) com.software.territoriodeninos.dto.ArqueoCajaDTO arqueoData,
+            @Valid @RequestBody(required = false) com.software.territoriodeninos.dto.ArqueoCajaDTO arqueoData,
             Authentication authentication
     ) {
         Map<String, Object> respuesta = turnoCajaService.registrarArqueo(id, arqueoData, authentication);
@@ -85,9 +86,11 @@ public class TurnoCajaController implements TurnoCajaApi {
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'TAQUILLERO')")
     public ResponseEntity<List<TurnoCajaResponseDTO>> obtenerHistorialTurnos(
-            @RequestParam(required = false) String fecha
+            @RequestParam(required = false) String fecha,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     ) {
         List<TurnoCajaResponseDTO> response = turnoCajaService.obtenerHistorialTurnos(fecha);
-        return ResponseEntity.ok(response);
+        return PaginacionUtil.responderPaginado(response, page, size);
     }
 }

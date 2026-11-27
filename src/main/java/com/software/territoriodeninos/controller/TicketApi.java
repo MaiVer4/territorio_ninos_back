@@ -38,7 +38,9 @@ public interface TicketApi {
     })
     ResponseEntity<List<TicketConsultaDTO>> buscarTickets(
             @Parameter(description = "Código UUID del ticket o número de cédula del acudiente", required = true)
-            @RequestParam(name = "criterio", required = false) String criterio
+            @RequestParam(name = "criterio", required = false) String criterio,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     );
 
     @Operation(

@@ -32,10 +32,7 @@ public interface UsuarioRepository extends JpaRepository<Usuario, Long> {
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"rol"})
     List<Usuario> findByRolNombre(com.software.territoriodeninos.util.NombreRol nombreRol);
 
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"rol"})
-    List<Usuario> findByRolNombreAndEstado(com.software.territoriodeninos.util.NombreRol nombreRol, EstadoUsuario estado);
-    
-    boolean existsByCorreo(String correo);
+boolean existsByCorreo(String correo);
 
     long countByRolNombreAndEstado(com.software.territoriodeninos.util.NombreRol nombreRol, EstadoUsuario estado);
 }

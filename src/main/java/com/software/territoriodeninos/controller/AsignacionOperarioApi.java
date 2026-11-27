@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.List;
 
@@ -36,7 +37,10 @@ public interface AsignacionOperarioApi {
 
     @Operation(summary = "Obtener todas las asignaciones activas", description = "Retorna el listado de todas las asignaciones actualmente activas en el parque.")
     @ApiResponse(responseCode = "200", description = "Lista de asignaciones activas")
-    ResponseEntity<List<AsignacionResponseDTO>> obtenerActivas();
+    ResponseEntity<List<AsignacionResponseDTO>> obtenerActivas(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    );
 
     @Operation(summary = "Obtener asignación activa de un operario", description = "Permite a la aplicación móvil del operario consultar a qué atracción está asignado.")
     @ApiResponse(responseCode = "200", description = "Asignación activa encontrada")
@@ -44,9 +48,17 @@ public interface AsignacionOperarioApi {
 
     @Operation(summary = "Obtener asignaciones activas de una atracción", description = "Consulta los operarios asignados a una atracción física.")
     @ApiResponse(responseCode = "200", description = "Lista de asignaciones activas por atracción")
-    ResponseEntity<List<AsignacionResponseDTO>> obtenerActivasPorAtraccion(@PathVariable Long atraccionId);
+    ResponseEntity<List<AsignacionResponseDTO>> obtenerActivasPorAtraccion(
+            @PathVariable Long atraccionId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    );
 
     @Operation(summary = "Obtener historial de asignaciones de un operario", description = "Lista todas las asignaciones históricas de un operario.")
     @ApiResponse(responseCode = "200", description = "Historial de asignaciones obtenido")
-    ResponseEntity<List<AsignacionResponseDTO>> obtenerHistorialPorOperario(@PathVariable Long usuarioId);
+    ResponseEntity<List<AsignacionResponseDTO>> obtenerHistorialPorOperario(
+            @PathVariable Long usuarioId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    );
 }

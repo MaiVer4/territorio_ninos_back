@@ -5,6 +5,7 @@ import com.software.territoriodeninos.dto.ReporteAtraccionRequestDTO;
 import com.software.territoriodeninos.dto.ReporteAtraccionResponseDTO;
 import com.software.territoriodeninos.service.ReporteAtraccionService;
 import com.software.territoriodeninos.util.EstadoReporteAtraccion;
+import com.software.territoriodeninos.util.PaginacionUtil;
 import com.software.territoriodeninos.util.TipoReporteAtraccion;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -39,9 +40,15 @@ public class ReporteAtraccionController implements ReporteAtraccionApi {
     public ResponseEntity<List<ReporteAtraccionResponseDTO>> listar(
             @RequestParam(required = false) Long atraccionId,
             @RequestParam(required = false) TipoReporteAtraccion tipoReporte,
-            @RequestParam(required = false) EstadoReporteAtraccion estado
+            @RequestParam(required = false) EstadoReporteAtraccion estado,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     ) {
-        return ResponseEntity.ok(reporteAtraccionService.listar(atraccionId, tipoReporte, estado));
+        return PaginacionUtil.responderPaginado(
+                reporteAtraccionService.listar(atraccionId, tipoReporte, estado),
+                page,
+                size
+        );
     }
 
     @Override
