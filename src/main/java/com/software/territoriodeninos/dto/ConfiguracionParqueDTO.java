@@ -68,4 +68,31 @@ public class ConfiguracionParqueDTO {
     @DecimalMax(value = "100.00", message = "El porcentaje de impuesto no puede superar 100%")
     @Schema(description = "Porcentaje de impuesto a aplicar (ej. 19.00 para IVA)", example = "19.00")
     private BigDecimal porcentajeImpuesto;
+
+    @Size(max = 255, message = "El eslogan no puede superar 255 caracteres")
+    private String eslogan;
+
+    @Size(max = 255, message = "El horario de atención no puede superar 255 caracteres")
+    private String horarioAtencion;
+
+    @Size(max = 120, message = "El usuario de Instagram no puede superar 120 caracteres")
+    private String instagramHandle;
+
+    @Size(max = 120, message = "El usuario de Facebook no puede superar 120 caracteres")
+    private String facebookHandle;
+
+    @Size(max = 500, message = "La URL de Google Maps no puede superar 500 caracteres")
+    private String googleMapsUrl;
+
+    private Boolean promoMiercolesActiva;
+
+    @Size(max = 255, message = "El título promocional no puede superar 255 caracteres")
+    private String promoMiercolesTitulo;
+
+    @Size(max = 600, message = "El detalle promocional no puede superar 600 caracteres")
+    private String promoMiercolesDetalle;
+
+    @Min(value = 10, message = "El porcentaje mínimo de anticipo para alquileres es 10%")
+    @Max(value = 100, message = "El porcentaje máximo de anticipo para alquileres es 100%")
+    private Integer porcentajeAnticipoAlquiler;
 }

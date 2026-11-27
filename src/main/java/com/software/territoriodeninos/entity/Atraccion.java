@@ -63,6 +63,9 @@ public class Atraccion {
     @Column(name = "edad_maxima")
     private Integer edadMaxima;
 
+    @Column(name = "imagen_url", length = 500)
+    private String imagenUrl;
+
     @Column(nullable = false, updatable = false)
     private LocalDateTime fechaCreacion;
 

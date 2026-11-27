@@ -60,7 +60,10 @@ public record CatalogoAtraccionVentaDTO(
     java.time.LocalDateTime horaProximoIngreso,
 
     @Schema(description = "Texto de ingreso: AHORA, HH:mm (aprox.) o PRÓXIMO TURNO", example = "AHORA")
-    String ingresoTexto
+    String ingresoTexto,
+
+    @Schema(description = "URL o ruta relativa de la imagen de la atracción")
+    String imagenUrl
 ) {
     public CatalogoAtraccionVentaDTO(Long id, String nombre, String descripcion, String tipo, String estado,
                                      BigDecimal tarifaMinuto, Integer duracionMinutosBase, Integer toleranciaMinutos,
@@ -69,7 +72,18 @@ public record CatalogoAtraccionVentaDTO(
                                      List<TarifaTiempoResponseDTO> tarifasTiempo, List<TarifaEventoResponseDTO> tarifasEvento) {
         this(id, nombre, descripcion, tipo, estado, tarifaMinuto, duracionMinutosBase, toleranciaMinutos, caidasLimite,
                 capacidadMaxima, ocupacionActual, aforoDisponible, tieneOperarioAsignado, tarifasTiempo, tarifasEvento,
-                null, "AHORA");
+                null, "AHORA", null);
+    }
+
+    public CatalogoAtraccionVentaDTO(Long id, String nombre, String descripcion, String tipo, String estado,
+                                     BigDecimal tarifaMinuto, Integer duracionMinutosBase, Integer toleranciaMinutos,
+                                     Integer caidasLimite, Integer capacidadMaxima, Integer ocupacionActual,
+                                     Integer aforoDisponible, Boolean tieneOperarioAsignado,
+                                     List<TarifaTiempoResponseDTO> tarifasTiempo, List<TarifaEventoResponseDTO> tarifasEvento,
+                                     java.time.LocalDateTime horaProximoIngreso, String ingresoTexto) {
+        this(id, nombre, descripcion, tipo, estado, tarifaMinuto, duracionMinutosBase, toleranciaMinutos, caidasLimite,
+                capacidadMaxima, ocupacionActual, aforoDisponible, tieneOperarioAsignado, tarifasTiempo, tarifasEvento,
+                horaProximoIngreso, ingresoTexto, null);
     }
 
     public CatalogoAtraccionVentaDTO {

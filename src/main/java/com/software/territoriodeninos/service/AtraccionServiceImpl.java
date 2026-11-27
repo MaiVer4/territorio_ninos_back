@@ -10,6 +10,7 @@ import com.software.territoriodeninos.entity.TarifaEvento;
 import com.software.territoriodeninos.entity.TarifaTiempo;
 import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
+import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.AsignacionOperarioRepository;
 import com.software.territoriodeninos.repository.AtraccionRepository;
 import com.software.territoriodeninos.repository.SesionJuegoRepository;
@@ -27,11 +28,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.software.territoriodeninos.event.CatalogoInvalidadoEvent;
+import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -52,15 +54,30 @@ public class AtraccionServiceImpl implements AtraccionService {
     @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
     private OperacionWebSocketPublisher webSocketPublisher;
 
-    @Setter
+    @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     @Value("${app.catalogo.cache-ttl-ms:5000}")
     private long cacheTtlMs = 5000L;
 
-    private record CachedCatalogo(long expiresAt, List<CatalogoAtraccionVentaDTO> data) {}
-    private final AtomicReference<CachedCatalogo> catalogoCache = new AtomicReference<>(null);
+    private static final String CATALOGO_CACHE_KEY = "CATALOGO_ACTIVO";
+    private volatile Cache<String, List<CatalogoAtraccionVentaDTO>> catalogoCache = construirCache(5000L);
+
+    public void setCacheTtlMs(long cacheTtlMs) {
+        this.cacheTtlMs = cacheTtlMs;
+        this.catalogoCache = construirCache(cacheTtlMs);
+    }
+
+    private static Cache<String, List<CatalogoAtraccionVentaDTO>> construirCache(long ttlMs) {
+        return Caffeine.newBuilder()
+                .expireAfterWrite(Duration.ofMillis(Math.max(100L, ttlMs)))
+                .maximumSize(4)
+                .build();
+    }
 
     @Override
     public AtraccionResponseDTO crear(AtraccionRequestDTO request) {
+        validarRangoEdades(request);
         if (atraccionRepository.existsByNombreIgnoreCase(request.nombre())) {
             throw new ConflictoException("Ya existe una atracción con el nombre: " + request.nombre());
         }
@@ -73,7 +90,7 @@ public class AtraccionServiceImpl implements AtraccionService {
         aplicarAtributosOpcionales(builder, request);
 
         Atraccion guardada = atraccionRepository.save(builder.build());
-        invalidarCacheCatalogo();
+        publicarInvalidacionCatalogo("CREACION_ATRACCION");
         log.info("Atracción creada: {}", guardada.getNombre());
         return mapToDTO(guardada);
     }
@@ -108,6 +125,7 @@ public class AtraccionServiceImpl implements AtraccionService {
 
     @Override
     public AtraccionResponseDTO actualizar(Long id, AtraccionRequestDTO request) {
+        validarRangoEdades(request);
         Atraccion atraccion = findAtraccionById(id);
 
         if (!atraccion.getNombre().equalsIgnoreCase(request.nombre()) &&
@@ -121,7 +139,7 @@ public class AtraccionServiceImpl implements AtraccionService {
 
         aplicarAtributosOpcionales(atraccion, request);
 
-        ejecutarDespuesDeCommit(this::invalidarCacheCatalogo);
+        publicarInvalidacionCatalogo("ACTUALIZACION_ATRACCION");
         log.info("Atracción actualizada: {}", atraccion.getNombre());
         int ocupacion = obtenerOcupacionActivaPorAtraccion(List.of(atraccion)).getOrDefault(atraccion.getId(), 0);
         return mapToDTO(atraccion, ocupacion);
@@ -142,8 +160,8 @@ public class AtraccionServiceImpl implements AtraccionService {
             final Long atraccionId = atraccion.getId();
             final String atraccionNombre = atraccion.getNombre();
             final String estadoNombre = estado.name();
+            publicarInvalidacionCatalogo("CAMBIO_ESTADO_ATRACCION");
             ejecutarDespuesDeCommit(() -> {
-                invalidarCacheCatalogo();
                 if (webSocketPublisher != null) {
                     webSocketPublisher.publicarCambioEstadoAtraccion(atraccionId, atraccionNombre, estadoNombre);
                 }
@@ -163,28 +181,23 @@ public class AtraccionServiceImpl implements AtraccionService {
         verificarSinOperariosActivos(atraccion);
 
         atraccion.setEstado(EstadoAtraccion.INACTIVO);
-        invalidarCacheCatalogo();
+        publicarInvalidacionCatalogo("ELIMINACION_ATRACCION");
         log.info("Atracción {} marcada como inactiva", atraccion.getNombre());
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<CatalogoAtraccionVentaDTO> obtenerCatalogoVenta() {
-        long now = System.currentTimeMillis();
-        CachedCatalogo cached = catalogoCache.get();
-        if (cached != null && now < cached.expiresAt()) {
-            log.debug("Retornando catálogo de ventas desde caché en memoria");
-            return cached.data();
-        }
+        return catalogoCache.get(CATALOGO_CACHE_KEY, k -> construirCatalogoVenta());
+    }
 
+    private List<CatalogoAtraccionVentaDTO> construirCatalogoVenta() {
         // 1. Atracciones activas y fuera de servicio ordenadas por nombre (visible pero bloqueada en POS)
         List<Atraccion> atraccionesActivas = atraccionRepository.findByEstadoInOrderByNombreAsc(
                 List.of(EstadoAtraccion.ACTIVO, EstadoAtraccion.FUERA_DE_SERVICIO)
         );
         if (atraccionesActivas.isEmpty()) {
-            List<CatalogoAtraccionVentaDTO> vacio = Collections.emptyList();
-            catalogoCache.set(new CachedCatalogo(now + cacheTtlMs, vacio));
-            return vacio;
+            return Collections.emptyList();
         }
 
         List<Long> atraccionIds = atraccionesActivas.stream().map(Atraccion::getId).toList();
@@ -223,7 +236,7 @@ public class AtraccionServiceImpl implements AtraccionService {
                 : Collections.emptyMap();
 
         // 7. Ensamblar DTOs con cálculo de aforo disponible en tiempo real
-        List<CatalogoAtraccionVentaDTO> catalogo = atraccionesActivas.stream().map(atraccion -> {
+        return atraccionesActivas.stream().map(atraccion -> {
             Long id = atraccion.getId();
             List<TarifaTiempoResponseDTO> tt = tarifasTiempoPorAtraccion.getOrDefault(id, Collections.emptyList());
             List<TarifaEventoResponseDTO> te = tarifasEventoPorAtraccion.getOrDefault(id, Collections.emptyList());
@@ -251,18 +264,24 @@ public class AtraccionServiceImpl implements AtraccionService {
                     tt,
                     te,
                     proximoIngreso,
-                    com.software.territoriodeninos.util.IngresoTextoFormatter.texto(proximoIngreso, atraccion.getTipo())
+                    com.software.territoriodeninos.util.IngresoTextoFormatter.texto(proximoIngreso, atraccion.getTipo()),
+                    atraccion.getImagenUrl()
             );
         }).toList();
-
-        catalogoCache.set(new CachedCatalogo(now + cacheTtlMs, catalogo));
-        return catalogo;
     }
 
     @Override
     public void invalidarCacheCatalogo() {
-        catalogoCache.set(null);
+        catalogoCache.invalidateAll();
         log.debug("Caché de catálogo de ventas invalidada");
+    }
+
+    private void publicarInvalidacionCatalogo(String motivo) {
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new CatalogoInvalidadoEvent(motivo));
+        } else {
+            ejecutarDespuesDeCommit(this::invalidarCacheCatalogo);
+        }
     }
 
     // --- Métodos Privados Auxiliares ---
@@ -286,17 +305,7 @@ public class AtraccionServiceImpl implements AtraccionService {
     }
 
     private void ejecutarDespuesDeCommit(Runnable accion) {
-        if (TransactionSynchronizationManager.isActualTransactionActive()
-                && TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    accion.run();
-                }
-            });
-        } else {
-            accion.run();
-        }
+        com.software.territoriodeninos.util.TransaccionUtil.ejecutarDespuesDeCommit(accion);
     }
 
     private void verificarSinOperariosActivos(Atraccion atraccion) {
@@ -311,6 +320,15 @@ public class AtraccionServiceImpl implements AtraccionService {
                 .orElseThrow(() -> new RecursoNoEncontradoException("Atracción no encontrada con ID: " + id));
     }
 
+    private void validarRangoEdades(AtraccionRequestDTO request) {
+        if (request != null && request.edadMinima() != null && request.edadMaxima() != null
+                && request.edadMinima() > request.edadMaxima()) {
+            throw new ReglaNegocioException(
+                    "La edad mínima (" + request.edadMinima() + ") no puede ser mayor que la edad máxima (" + request.edadMaxima() + ")."
+            );
+        }
+    }
+
     private void aplicarAtributosOpcionales(Atraccion.AtraccionBuilder builder, AtraccionRequestDTO request) {
         if (request.tipo() != null) builder.tipo(request.tipo());
         if (request.capacidadMaxima() != null) builder.capacidadMaxima(request.capacidadMaxima());
@@ -319,6 +337,7 @@ public class AtraccionServiceImpl implements AtraccionService {
         if (request.caidasLimite() != null) builder.caidasLimite(request.caidasLimite());
         if (request.edadMinima() != null) builder.edadMinima(request.edadMinima());
         if (request.edadMaxima() != null) builder.edadMaxima(request.edadMaxima());
+        if (request.imagenUrl() != null) builder.imagenUrl(normalizarImagenUrl(request.imagenUrl()));
     }
 
     private void aplicarAtributosOpcionales(Atraccion atraccion, AtraccionRequestDTO request) {
@@ -329,6 +348,14 @@ public class AtraccionServiceImpl implements AtraccionService {
         if (request.caidasLimite() != null) atraccion.setCaidasLimite(request.caidasLimite());
         atraccion.setEdadMinima(request.edadMinima());
         atraccion.setEdadMaxima(request.edadMaxima());
+        atraccion.setImagenUrl(normalizarImagenUrl(request.imagenUrl()));
+    }
+
+    private String normalizarImagenUrl(String imagenUrl) {
+        if (imagenUrl == null || imagenUrl.isBlank()) {
+            return null;
+        }
+        return imagenUrl.trim();
     }
 
     private Map<Long, Integer> obtenerOcupacionActivaPorAtraccion(List<Atraccion> atracciones) {
@@ -377,7 +404,8 @@ public class AtraccionServiceImpl implements AtraccionService {
                 atraccion.getCaidasLimite(),
                 atraccion.getEdadMinima(),
                 atraccion.getEdadMaxima(),
-                ocupacionActiva != null ? ocupacionActiva : 0
+                ocupacionActiva != null ? ocupacionActiva : 0,
+                atraccion.getImagenUrl()
         );
     }
 

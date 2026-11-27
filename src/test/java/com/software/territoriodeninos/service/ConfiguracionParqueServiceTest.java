@@ -82,22 +82,16 @@ class ConfiguracionParqueServiceTest {
         }
 
         @Test
-        @DisplayName("Debe crear y retornar configuración por defecto cuando no existe registro previo en base de datos")
+        @DisplayName("Debe retornar configuración por defecto en memoria sin escribir en BD cuando no existe registro previo")
         void testObtenerConfiguracion_CreaPorDefecto() {
             // Arrange
             when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.empty());
-            when(repository.save(any(ConfiguracionParque.class))).thenAnswer(invocation -> {
-                ConfiguracionParque c = invocation.getArgument(0);
-                c.setId(1L);
-                return c;
-            });
 
             // Act
             ConfiguracionParqueDTO resultado = configuracionParqueService.obtenerConfiguracion();
 
             // Assert
             assertNotNull(resultado);
-            assertEquals(1L, resultado.getId());
             assertEquals("Territorio de Niños", resultado.getNombreParque());
             assertEquals("Territorio de Niños", resultado.getNombreComercial());
             assertEquals("901.458.789-2", resultado.getNit());
@@ -106,7 +100,7 @@ class ConfiguracionParqueServiceTest {
             assertTrue(resultado.getAplicaImpuesto());
             assertEquals(new BigDecimal("0.00"), resultado.getPorcentajeImpuesto());
             verify(repository, times(1)).findFirstByOrderByIdAsc();
-            verify(repository, times(1)).save(any(ConfiguracionParque.class));
+            verify(repository, never()).save(any(ConfiguracionParque.class));
         }
     }
 

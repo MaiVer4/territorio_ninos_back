@@ -19,7 +19,6 @@ public interface AtraccionRepository extends JpaRepository<Atraccion, Long> {
     List<Atraccion> findByEstadoOrderByNombreAsc(EstadoAtraccion estado);
     List<Atraccion> findByEstadoInOrderByNombreAsc(Collection<EstadoAtraccion> estados);
     List<Atraccion> findByEstadoNotOrderByNombreAsc(EstadoAtraccion estado);
-    Optional<Atraccion> findByNombreIgnoreCase(String nombre);
     boolean existsByNombreIgnoreCase(String nombre);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
