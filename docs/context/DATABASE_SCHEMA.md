@@ -1,5 +1,5 @@
 # Esquema de Base de Datos (PostgreSQL + JPA + Flyway)
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `config/PostgresConstraintInitializer.java`, `src/main/resources/db/migration/V1..V13__*.sql`. Última sincronización: 2026-11-23 (commit be65dc2).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `src/main/resources/db/migration/V0..V15__*.sql`. Última sincronización: 2026-11-26 (commit 8d54cb8).
 
 ## 1. Gestión del Esquema y Convenciones
 - **Motor:** PostgreSQL (`jdbc:postgresql://localhost:5432/territorioNinos` por defecto en `DB_URL`). En tests se usa H2 en memoria.
@@ -229,3 +229,17 @@ erDiagram
 - **`V11__rol_coordinador_y_reportes_atraccion.sql`**: Inserta rol `COORDINADOR`, libera constraints CHECK para `FUERA_DE_SERVICIO` y crea tabla `reportes_atraccion`.
 - **`V12__restaurar_check_constraints_roles_y_atracciones.sql`**: Recrea de forma idempotente `chk_roles_nombre` (incluye `COORDINADOR`) y `chk_atracciones_estado` (incluye `FUERA_DE_SERVICIO`).
 - **`V13__soporte_ventas_online.sql`**: Hace `turno_caja_id` nullable en `ventas` para compras web, agrega `canal_venta VARCHAR(20) NOT NULL DEFAULT 'TAQUILLA'`, `codigo_orden VARCHAR(50)` e índice `idx_ventas_codigo_orden`.
+
+## 7. Remediación Fases 1–5 (2026-11-26)
+- **Flyway como única fuente de esquema:** `ddl-auto=${DDL_AUTO:validate}` (perfil `dev` = `update`), `open-in-view=false`, `flyway.out-of-order=true`. Eliminado `config/PostgresConstraintInitializer.java`.
+- **V0__esquema_base.sql:** crea idempotentemente `roles, usuarios, atracciones, clientes, menores, tarifas_tiempo, tarifas_evento, asignaciones_operario, turnos_caja, configuracion_parque, password_reset_token` (BD vacía). En BD existente se omite por `baseline-version=0`.
+- **V14__integridad_concurrencia_e_indices.sql:** `version BIGINT` en `turnos_caja` y `sesiones_juego` (`@Version`); `ventas.idempotency_key` UNIQUE; `log_escaneo_qr.uuid_leido` nullable + `codigo_raw VARCHAR(120)`; tabla `autorizaciones_sobreaforo` (+ idx `operario_id, atraccion_id, usado, expira_en`); quita `uq_ticket_uuid_codigo`, `idx_ticket_uuid_codigo`, `idx_cliente_documento` (redundantes); añade `idx_ticket_estado_fecha`, `idx_password_reset_fecha_exp`, `idx_asignacion_operario_estado`, `idx_asignacion_atraccion_estado`.
+- **Entidades:** `Venta`/`DetalleVenta` con cascada `PERSIST, MERGE` (sin `orphanRemoval`) y `@PreRemove` que bloquea borrado físico; `Venta.estadoVenta` mutable mientras `congelada=false` (flujo `PENDIENTE`→`PAGADO`); `Cliente.menores` sin `orphanRemoval`; `LogReimpresion` sin `@Setter`; `AutorizacionSobreaforo` nueva entidad.
+
+## 8. Tienda Online, Alquileres para Fiestas e Imágenes (`V15__tienda_online_alquileres_e_imagenes.sql`, 2026-11-26)
+- **`atracciones`**: columna `imagen_url VARCHAR(500)` para almacenar la foto pública `.webp` o URL de la atracción.
+- **`configuracion_parque`**: columnas `eslogan`, `horario_atencion`, `instagram_handle`, `facebook_handle`, `google_maps_url`, `promo_miercoles_activa`, `promo_miercoles_titulo`, `promo_miercoles_detalle`, `porcentaje_anticipo_alquiler` (default `50`), y actualización de dirección (`Frente al Estadio Centenario`) y teléfono (`+57 318 822 3667`).
+- **`paquetes_alquiler`** (`entity/PaqueteAlquiler.java`): catálogo de alquiler para fiestas con 18 registros iniciales (12 con tarifa cerrada de $180.000 a $750.000 COP + 6 `bajo_cotizacion=true`), categoría (`CategoriaAlquiler`), `horas_incluidas`, `operarios_incluidos`, `incluye_transporte_armenia`, `destacado`, `etiqueta_especial`, `orden_visual` y `activo`.
+- **`reservas_alquiler`** y **`reserva_alquiler_items`** (`entity/ReservaAlquiler.java`, `entity/ReservaAlquilerItem.java`): reservas y cotizaciones online (`PENDIENTE`, `CONFIRMADA`, `EN_EJECUCION`, `FINALIZADA`, `CANCELADA`), modalidad de pago (`TOTAL`, `ANTICIPO`, `POR_COTIZAR`), desglose `total_estimado`, `monto_pagado`, `saldo_pendiente` y flags `requiere_cotizacion_transporte` (si `municipio != 'Armenia'`) y `requiere_cotizacion_items`.
+- **V15__tienda_online_alquileres_e_imagenes.sql:** añade `atracciones.imagen_url`, campos públicos/promo en `configuracion_parque` (`eslogan`, `horario_atencion`, `instagram_handle`, `facebook_handle`, `google_maps_url`, `promo_miercoles_*`, `porcentaje_anticipo_alquiler`), y crea `paquetes_alquiler` (seed 18 paquetes), `reservas_alquiler` y `reservas_alquiler_items`.
+- **Nuevas entidades/enums de alquiler:** `PaqueteAlquiler`, `ReservaAlquiler`, `ReservaAlquilerItem`; enums `CategoriaAlquiler`, `EstadoReservaAlquiler`, `ModalidadPagoAlquiler`.
