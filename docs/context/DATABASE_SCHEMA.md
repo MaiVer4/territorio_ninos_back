@@ -1,5 +1,5 @@
 # Esquema de Base de Datos (PostgreSQL + JPA + Flyway)
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `src/main/resources/db/migration/V0..V15__*.sql`. Última sincronización: 2026-11-26 (commit 8d54cb8).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `src/main/resources/db/migration/V0..V17__*.sql`. Última sincronización: 2026-11-28 (commit 64ba524).
 
 ## 1. Gestión del Esquema y Convenciones
 - **Motor:** PostgreSQL (`jdbc:postgresql://localhost:5432/territorioNinos` por defecto en `DB_URL`). En tests se usa H2 en memoria.
@@ -241,5 +241,6 @@ erDiagram
 - **`configuracion_parque`**: columnas `eslogan`, `horario_atencion`, `instagram_handle`, `facebook_handle`, `google_maps_url`, `promo_miercoles_activa`, `promo_miercoles_titulo`, `promo_miercoles_detalle`, `porcentaje_anticipo_alquiler` (default `50`), y actualización de dirección (`Frente al Estadio Centenario`) y teléfono (`+57 318 822 3667`).
 - **`paquetes_alquiler`** (`entity/PaqueteAlquiler.java`): catálogo de alquiler para fiestas con 18 registros iniciales (12 con tarifa cerrada de $180.000 a $750.000 COP + 6 `bajo_cotizacion=true`), categoría (`CategoriaAlquiler`), `horas_incluidas`, `operarios_incluidos`, `incluye_transporte_armenia`, `destacado`, `etiqueta_especial`, `orden_visual` y `activo`.
 - **`reservas_alquiler`** y **`reserva_alquiler_items`** (`entity/ReservaAlquiler.java`, `entity/ReservaAlquilerItem.java`): reservas y cotizaciones online (`PENDIENTE`, `CONFIRMADA`, `EN_EJECUCION`, `FINALIZADA`, `CANCELADA`), modalidad de pago (`TOTAL`, `ANTICIPO`, `POR_COTIZAR`), desglose `total_estimado`, `monto_pagado`, `saldo_pendiente` y flags `requiere_cotizacion_transporte` (si `municipio != 'Armenia'`) y `requiere_cotizacion_items`.
-- **V15__tienda_online_alquileres_e_imagenes.sql:** añade `atracciones.imagen_url`, campos públicos/promo en `configuracion_parque` (`eslogan`, `horario_atencion`, `instagram_handle`, `facebook_handle`, `google_maps_url`, `promo_miercoles_*`, `porcentaje_anticipo_alquiler`), y crea `paquetes_alquiler` (seed 18 paquetes), `reservas_alquiler` y `reservas_alquiler_items`.
+- **`V16__imagenes_paquetes_alquiler_faltantes.sql`**: actualiza idempotentemente `imagen_url` de `carrusel`, `botes-acuaticos`, `arenero` y `simulador-3d` en `paquetes_alquiler` hacia `/images/*.webp`.
+- **`V17__seed_atracciones_parque_e_imagenes.sql`**: registra de forma idempotente las 18 atracciones oficiales del parque con sus imágenes `.webp` (`imagen_url`) y tarifas base editables (`tarifas_tiempo` / `tarifas_evento`), asignando además `imagen_url` a atracciones existentes sin foto.
 - **Nuevas entidades/enums de alquiler:** `PaqueteAlquiler`, `ReservaAlquiler`, `ReservaAlquilerItem`; enums `CategoriaAlquiler`, `EstadoReservaAlquiler`, `ModalidadPagoAlquiler`.
