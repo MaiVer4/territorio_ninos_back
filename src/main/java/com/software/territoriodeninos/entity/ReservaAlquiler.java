@@ -25,8 +25,16 @@ public class ReservaAlquiler {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Version
+    @Column(nullable = false)
+    @Builder.Default
+    private Long version = 0L;
+
     @Column(name = "codigo_reserva", nullable = false, unique = true, length = 40)
     private String codigoReserva;
+
+    @Column(name = "idempotency_key", length = 100, unique = true)
+    private String idempotencyKey;
 
     @Column(name = "nombre_cliente", nullable = false, length = 150)
     private String nombreCliente;

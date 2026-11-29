@@ -19,20 +19,39 @@ import java.util.function.Predicate;
 public class TiendaWebhookHelper {
 
     private static final String ORDEN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private static final String ALFABETO_NO_AMBIGUO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     public String generarCodigoOrdenUnico(Predicate<String> existeCodigoOrden) {
-        for (int intento = 0; intento < 5; intento++) {
-            StringBuilder sb = new StringBuilder("ORD-");
-            for (int i = 0; i < 12; i++) {
-                sb.append(ORDEN_ALPHABET.charAt(SECURE_RANDOM.nextInt(ORDEN_ALPHABET.length())));
+        return generarCodigoConPrefijoUnico("ORD-", 12, ORDEN_ALPHABET, 5, existeCodigoOrden);
+    }
+
+    public String generarCodigoConPrefijoUnico(
+            String prefijo,
+            int longitudAleatoria,
+            Predicate<String> existeCodigo
+    ) {
+        return generarCodigoConPrefijoUnico(prefijo, longitudAleatoria, ALFABETO_NO_AMBIGUO, 10, existeCodigo);
+    }
+
+    private String generarCodigoConPrefijoUnico(
+            String prefijo,
+            int longitudAleatoria,
+            String alfabeto,
+            int maxIntentos,
+            Predicate<String> existeCodigo
+    ) {
+        for (int intento = 0; intento < maxIntentos; intento++) {
+            StringBuilder sb = new StringBuilder(prefijo);
+            for (int i = 0; i < longitudAleatoria; i++) {
+                sb.append(alfabeto.charAt(SECURE_RANDOM.nextInt(alfabeto.length())));
             }
             String codigo = sb.toString();
-            if (existeCodigoOrden == null || !existeCodigoOrden.test(codigo)) {
+            if (existeCodigo == null || !existeCodigo.test(codigo)) {
                 return codigo;
             }
         }
-        throw new ReglaNegocioException("No fue posible generar un código de orden único.");
+        throw new ReglaNegocioException("No fue posible generar un código único con prefijo " + prefijo);
     }
 
     public void validarFirmaWebhook(String rawPayload, String signatureHeader, String webhookSecret) {

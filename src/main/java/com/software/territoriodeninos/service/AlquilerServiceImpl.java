@@ -12,13 +12,17 @@ import com.software.territoriodeninos.repository.PaqueteAlquilerRepository;
 import com.software.territoriodeninos.repository.ReservaAlquilerRepository;
 import com.software.territoriodeninos.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.security.SecureRandom;
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -29,23 +33,25 @@ import java.util.*;
 @RequiredArgsConstructor
 public class AlquilerServiceImpl implements AlquilerService {
 
-    private static final Set<MetodoPago> METODOS_PAGO_ONLINE = EnumSet.of(
-            MetodoPago.NEQUI,
-            MetodoPago.PSE,
-            MetodoPago.TARJETA,
-            MetodoPago.TARJETA_DEBITO,
-            MetodoPago.TARJETA_CREDITO,
-            MetodoPago.DAVIPLATA,
-            MetodoPago.TRANSFERENCIA
-    );
     private static final DateTimeFormatter FECHA_CODIGO_FMT = DateTimeFormatter.BASIC_ISO_DATE;
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
-    private static final String ALFABETO_CODIGO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private final PaqueteAlquilerRepository paqueteRepository;
     private final ReservaAlquilerRepository reservaRepository;
     private final ConfiguracionParqueService configuracionParqueService;
     private final EmailService emailService;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private TiendaWebhookHelper tiendaWebhookHelper;
+
+    private final TiendaWebhookHelper webhookHelperFallback = new TiendaWebhookHelper();
+
+    @Setter
+    @Value("${app.tienda.pago-simulado-habilitado:false}")
+    private boolean pagoSimuladoHabilitado = true;
+
+    private TiendaWebhookHelper resolverWebhookHelper() {
+        return tiendaWebhookHelper != null ? tiendaWebhookHelper : webhookHelperFallback;
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -80,11 +86,29 @@ public class AlquilerServiceImpl implements AlquilerService {
     @Override
     @Transactional
     public ReservaAlquilerResponseDTO crearReservaPublica(ReservaAlquilerRequestDTO request) {
+        return crearReservaPublica(request, null);
+    }
+
+    @Override
+    @Transactional
+    public ReservaAlquilerResponseDTO crearReservaPublica(ReservaAlquilerRequestDTO request, String idempotencyKey) {
         if (request.website() != null && !request.website().isBlank()) {
             throw new ReglaNegocioException("Solicitud inválida.");
         }
         if (request.fechaEvento().isBefore(LocalDate.now())) {
             throw new ReglaNegocioException("La fecha del evento no puede ser anterior a hoy.");
+        }
+
+        String idempotencyLimpia = null;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            idempotencyLimpia = idempotencyKey.trim();
+            if (idempotencyLimpia.length() > 100) {
+                throw new ReglaNegocioException("La cabecera Idempotency-Key no puede superar 100 caracteres.");
+            }
+            Optional<ReservaAlquiler> existente = reservaRepository.findByIdempotencyKey(idempotencyLimpia);
+            if (existente.isPresent()) {
+                return ReservaAlquilerResponseDTO.fromEntity(existente.get());
+            }
         }
 
         List<Long> paqueteIds = request.items().stream()
@@ -96,8 +120,9 @@ public class AlquilerServiceImpl implements AlquilerService {
             paquetesPorId.put(p.getId(), p);
         }
 
+        int horasAdicionales = request.horasAdicionales() != null ? request.horasAdicionales() : 0;
         BigDecimal totalEstimado = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-        boolean requiereCotizacionItems = false;
+        boolean requiereCotizacionItems = horasAdicionales > 0;
         List<ReservaAlquilerItem> itemsEntidad = new ArrayList<>();
 
         for (ItemReservaAlquilerRequestDTO itemReq : request.items()) {
@@ -143,18 +168,23 @@ public class AlquilerServiceImpl implements AlquilerService {
             modalidadFinal = ModalidadPagoAlquiler.POR_COTIZAR;
         } else {
             metodoPagoFinal = validarMetodoPagoOnline(request.metodoPago());
-            if (request.codigoReferenciaPago() == null || request.codigoReferenciaPago().isBlank()) {
-                throw new ReglaNegocioException("El código de referencia de pago es obligatorio para pagos en línea.");
-            }
-            referenciaPagoFinal = request.codigoReferenciaPago().trim();
+            if (pagoSimuladoHabilitado) {
+                if (request.codigoReferenciaPago() == null || request.codigoReferenciaPago().isBlank()) {
+                    throw new ReglaNegocioException("El código de referencia de pago es obligatorio para pagos en línea.");
+                }
+                referenciaPagoFinal = request.codigoReferenciaPago().trim();
 
-            if (modalidadFinal == ModalidadPagoAlquiler.TOTAL) {
-                montoPagado = totalEstimado;
+                if (modalidadFinal == ModalidadPagoAlquiler.TOTAL) {
+                    montoPagado = totalEstimado;
+                } else {
+                    montoPagado = totalEstimado
+                            .multiply(BigDecimal.valueOf(porcentajeAnticipo))
+                            .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
+                            .setScale(2, RoundingMode.HALF_UP);
+                }
             } else {
-                montoPagado = totalEstimado
-                        .multiply(BigDecimal.valueOf(porcentajeAnticipo))
-                        .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
-                        .setScale(2, RoundingMode.HALF_UP);
+                // Con pasarela real aún no confirmada vía webhook, la reserva queda pendiente sin saldo acreditado
+                referenciaPagoFinal = normalizarTextoOpcional(request.codigoReferenciaPago());
             }
         }
 
@@ -162,13 +192,14 @@ public class AlquilerServiceImpl implements AlquilerService {
 
         ReservaAlquiler reserva = ReservaAlquiler.builder()
                 .codigoReserva(generarCodigoReservaUnico())
+                .idempotencyKey(idempotencyLimpia)
                 .nombreCliente(request.nombreCliente().trim())
                 .documentoCliente(request.documentoCliente().trim())
                 .telefonoCliente(request.telefonoCliente().trim())
                 .correoCliente(request.correoCliente().trim().toLowerCase(Locale.ROOT))
                 .fechaEvento(request.fechaEvento())
                 .horaInicio(request.horaInicio().trim())
-                .horasAdicionales(request.horasAdicionales() != null ? request.horasAdicionales() : 0)
+                .horasAdicionales(horasAdicionales)
                 .municipio(municipioLimpio)
                 .direccionEvento(request.direccionEvento().trim())
                 .observaciones(request.observaciones() != null ? request.observaciones().trim() : null)
@@ -199,7 +230,7 @@ public class AlquilerServiceImpl implements AlquilerService {
     @Transactional(readOnly = true)
     public ReservaAlquilerResponseDTO consultarReservaPublica(String codigoReserva, String documento) {
         if (codigoReserva == null || codigoReserva.isBlank() || documento == null || documento.isBlank()) {
-            throw new IllegalArgumentException("El código de reserva y el número de documento son obligatorios.");
+            throw new ReglaNegocioException("El código de reserva y el número de documento son obligatorios.");
         }
         ReservaAlquiler reserva = reservaRepository
                 .findByCodigoReservaIgnoreCaseAndDocumentoCliente(codigoReserva.trim(), documento.trim())
@@ -218,6 +249,13 @@ public class AlquilerServiceImpl implements AlquilerService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Page<PaqueteAlquilerDTO> listarTodosPaquetesPaginado(Pageable pageable) {
+        return paqueteRepository.findAllByOrderByOrdenVisualAscIdAsc(pageable)
+                .map(PaqueteAlquilerDTO::fromEntity);
+    }
+
+    @Override
     @Transactional
     public PaqueteAlquilerDTO crearPaquete(PaqueteAlquilerRequestDTO request) {
         String codigo = resolverCodigoUnico(request.codigo(), request.nombre());
@@ -227,13 +265,14 @@ public class AlquilerServiceImpl implements AlquilerService {
 
         boolean bajoCotizacion = Boolean.TRUE.equals(request.bajoCotizacion());
         validarPrecioPaquete(bajoCotizacion, request.precio());
+        String imagenUrlValida = ImagenUrlValidator.normalizarYValidar(request.imagenUrl());
 
         PaqueteAlquiler entidad = PaqueteAlquiler.builder()
                 .codigo(codigo)
                 .nombre(request.nombre().trim())
                 .categoria(request.categoria())
                 .descripcion(request.descripcion() != null ? request.descripcion().trim() : null)
-                .imagenUrl(normalizarTextoOpcional(request.imagenUrl()))
+                .imagenUrl(imagenUrlValida)
                 .precio(bajoCotizacion ? null : request.precio().setScale(2, RoundingMode.HALF_UP))
                 .bajoCotizacion(bajoCotizacion)
                 .horasIncluidas(request.horasIncluidas() != null ? request.horasIncluidas() : 4)
@@ -256,6 +295,7 @@ public class AlquilerServiceImpl implements AlquilerService {
 
         boolean bajoCotizacion = Boolean.TRUE.equals(request.bajoCotizacion());
         validarPrecioPaquete(bajoCotizacion, request.precio());
+        String imagenUrlValida = ImagenUrlValidator.normalizarYValidar(request.imagenUrl());
 
         if (request.codigo() != null && !request.codigo().isBlank()) {
             String nuevoCodigo = normalizarCodigo(request.codigo());
@@ -268,7 +308,7 @@ public class AlquilerServiceImpl implements AlquilerService {
         entidad.setNombre(request.nombre().trim());
         entidad.setCategoria(request.categoria());
         entidad.setDescripcion(request.descripcion() != null ? request.descripcion().trim() : null);
-        entidad.setImagenUrl(normalizarTextoOpcional(request.imagenUrl()));
+        entidad.setImagenUrl(imagenUrlValida);
         entidad.setBajoCotizacion(bajoCotizacion);
         entidad.setPrecio(bajoCotizacion ? null : request.precio().setScale(2, RoundingMode.HALF_UP));
         if (request.horasIncluidas() != null) entidad.setHorasIncluidas(request.horasIncluidas());
@@ -301,10 +341,26 @@ public class AlquilerServiceImpl implements AlquilerService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Page<ReservaAlquilerResponseDTO> listarReservasPaginado(EstadoReservaAlquiler estado, Pageable pageable) {
+        Page<ReservaAlquiler> pagina = estado != null
+                ? reservaRepository.findByEstadoOrderByFechaCreacionDesc(estado, pageable)
+                : reservaRepository.findAllByOrderByFechaCreacionDesc(pageable);
+        return pagina.map(ReservaAlquilerResponseDTO::fromEntity);
+    }
+
+    @Override
     @Transactional
     public ReservaAlquilerResponseDTO actualizarReservaAdmin(Long id, ReservaAlquilerAdminUpdateDTO request) {
         ReservaAlquiler reserva = reservaRepository.findWithItemsById(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Reserva de alquiler no encontrada con ID: " + id));
+
+        if (reserva.getEstado() == EstadoReservaAlquiler.CANCELADA
+                || reserva.getEstado() == EstadoReservaAlquiler.FINALIZADA) {
+            throw new ConflictoException(
+                    "No se puede modificar una reserva en estado terminal (" + reserva.getEstado() + ")."
+            );
+        }
 
         if (request.estado() != null) {
             reserva.setEstado(request.estado());
@@ -341,7 +397,7 @@ public class AlquilerServiceImpl implements AlquilerService {
         }
         try {
             MetodoPago metodo = MetodoPago.fromString(rawMetodo);
-            if (!METODOS_PAGO_ONLINE.contains(metodo)) {
+            if (!MetodoPago.esHabilitadoOnline(metodo)) {
                 throw new ReglaNegocioException("Método de pago no habilitado para reservas en línea: " + rawMetodo);
             }
             return metodo;
@@ -351,18 +407,12 @@ public class AlquilerServiceImpl implements AlquilerService {
     }
 
     private String generarCodigoReservaUnico() {
-        String fecha = LocalDate.now().format(FECHA_CODIGO_FMT);
-        for (int intento = 0; intento < 10; intento++) {
-            StringBuilder sufijo = new StringBuilder(4);
-            for (int i = 0; i < 4; i++) {
-                sufijo.append(ALFABETO_CODIGO.charAt(SECURE_RANDOM.nextInt(ALFABETO_CODIGO.length())));
-            }
-            String candidato = "ALQ-" + fecha + "-" + sufijo;
-            if (!reservaRepository.existsByCodigoReserva(candidato)) {
-                return candidato;
-            }
-        }
-        return "ALQ-" + fecha + "-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT);
+        String prefijo = "ALQ-" + LocalDate.now().format(FECHA_CODIGO_FMT) + "-";
+        return resolverWebhookHelper().generarCodigoConPrefijoUnico(
+                prefijo,
+                4,
+                reservaRepository::existsByCodigoReserva
+        );
     }
 
     private String resolverCodigoUnico(String codigo, String nombre) {

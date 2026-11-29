@@ -29,6 +29,7 @@ public record ReservaAlquilerRequestDTO(
     LocalDate fechaEvento,
 
     @NotBlank(message = "La hora de inicio es obligatoria")
+    @Pattern(regexp = "^([01]\\d|2[0-3]):[0-5]\\d$", message = "La hora de inicio debe tener formato HH:mm (00:00 - 23:59)")
     @Size(max = 20)
     String horaInicio,
 

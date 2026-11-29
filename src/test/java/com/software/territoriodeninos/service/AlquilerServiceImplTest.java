@@ -4,6 +4,7 @@ import com.software.territoriodeninos.dto.ConfiguracionParqueDTO;
 import com.software.territoriodeninos.dto.tienda.*;
 import com.software.territoriodeninos.entity.PaqueteAlquiler;
 import com.software.territoriodeninos.entity.ReservaAlquiler;
+import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.PaqueteAlquilerRepository;
 import com.software.territoriodeninos.repository.ReservaAlquilerRepository;
@@ -173,5 +174,108 @@ class AlquilerServiceImplTest {
         assertEquals(0, new BigDecimal("720000.00").compareTo(res.totalEstimado()));
         assertEquals(0, new BigDecimal("395000.00").compareTo(res.saldoPendiente()));
         assertEquals("Incluye transporte Salento $70.000", res.notasAdmin());
+    }
+
+    @Test
+    void crearReservaPublica_conIdempotencyKeyExistente_retornaReservaSinDuplicar() {
+        ReservaAlquiler existente = ReservaAlquiler.builder()
+                .id(44L)
+                .codigoReserva("ALQ-20261129-XYZ1")
+                .idempotencyKey("idem-key-123")
+                .nombreCliente("Laura Gómez")
+                .documentoCliente("1094999111")
+                .telefonoCliente("3188223667")
+                .correoCliente("laura@test.com")
+                .fechaEvento(LocalDate.now().plusDays(5))
+                .horaInicio("14:00")
+                .municipio("Armenia")
+                .direccionEvento("Cra 14")
+                .modalidadPago(ModalidadPagoAlquiler.ANTICIPO)
+                .totalEstimado(new BigDecimal("650000.00"))
+                .montoPagado(new BigDecimal("325000.00"))
+                .saldoPendiente(new BigDecimal("325000.00"))
+                .estado(EstadoReservaAlquiler.PENDIENTE)
+                .build();
+        when(reservaRepository.findByIdempotencyKey("idem-key-123")).thenReturn(Optional.of(existente));
+
+        ReservaAlquilerRequestDTO req = new ReservaAlquilerRequestDTO(
+                "Laura Gómez", "1094999111", "3188223667", "laura@test.com",
+                LocalDate.now().plusDays(5), "14:00", 0, "Armenia", "Barrio Granada Cra 14",
+                null, ModalidadPagoAlquiler.ANTICIPO, "NEQUI", "TX-NEQUI-123",
+                List.of(new ItemReservaAlquilerRequestDTO(8L, 1)), null
+        );
+
+        ReservaAlquilerResponseDTO res = alquilerService.crearReservaPublica(req, "idem-key-123");
+
+        assertEquals("ALQ-20261129-XYZ1", res.codigoReserva());
+        verify(reservaRepository, never()).save(any());
+        verify(emailService, never()).enviarConfirmacionReservaAlquiler(any());
+    }
+
+    @Test
+    void crearReservaPublica_pagoSimuladoDeshabilitado_noAcreditaPagoYDejaSaldoTotal() {
+        alquilerService.setPagoSimuladoHabilitado(false);
+        when(paqueteRepository.findAllById(List.of(8L))).thenReturn(List.of(toro));
+        when(configuracionParqueService.obtenerConfiguracion()).thenReturn(
+                ConfiguracionParqueDTO.builder().porcentajeAnticipoAlquiler(50).build()
+        );
+        when(reservaRepository.existsByCodigoReserva(any())).thenReturn(false);
+        when(reservaRepository.save(any(ReservaAlquiler.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ReservaAlquilerRequestDTO req = new ReservaAlquilerRequestDTO(
+                "Laura Gómez", "1094999111", "3188223667", "laura@test.com",
+                LocalDate.now().plusDays(5), "14:00", 2, "Armenia", "Barrio Granada Cra 14",
+                null, ModalidadPagoAlquiler.TOTAL, "NEQUI", null,
+                List.of(new ItemReservaAlquilerRequestDTO(8L, 1)), null
+        );
+
+        ReservaAlquilerResponseDTO res = alquilerService.crearReservaPublica(req, null);
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(res.montoPagado()));
+        assertEquals(0, new BigDecimal("650000.00").compareTo(res.saldoPendiente()));
+        assertEquals(EstadoReservaAlquiler.PENDIENTE, res.estado());
+        assertTrue(res.requiereCotizacionItems());
+    }
+
+    @Test
+    void actualizarReservaAdmin_estadoTerminal_lanzaConflicto() {
+        ReservaAlquiler cancelada = ReservaAlquiler.builder()
+                .id(9L)
+                .codigoReserva("ALQ-CANC")
+                .totalEstimado(new BigDecimal("100000.00"))
+                .montoPagado(BigDecimal.ZERO)
+                .saldoPendiente(new BigDecimal("100000.00"))
+                .estado(EstadoReservaAlquiler.CANCELADA)
+                .build();
+        ReservaAlquiler finalizada = ReservaAlquiler.builder()
+                .id(10L)
+                .codigoReserva("ALQ-FIN")
+                .totalEstimado(new BigDecimal("100000.00"))
+                .montoPagado(new BigDecimal("100000.00"))
+                .saldoPendiente(BigDecimal.ZERO)
+                .estado(EstadoReservaAlquiler.FINALIZADA)
+                .build();
+        when(reservaRepository.findWithItemsById(9L)).thenReturn(Optional.of(cancelada));
+        when(reservaRepository.findWithItemsById(10L)).thenReturn(Optional.of(finalizada));
+
+        assertThrows(ConflictoException.class, () -> alquilerService.actualizarReservaAdmin(
+                9L, new ReservaAlquilerAdminUpdateDTO(EstadoReservaAlquiler.CONFIRMADA, null, null, null)
+        ));
+        assertThrows(ConflictoException.class, () -> alquilerService.actualizarReservaAdmin(
+                10L, new ReservaAlquilerAdminUpdateDTO(EstadoReservaAlquiler.CANCELADA, null, null, null)
+        ));
+    }
+
+    @Test
+    void crearPaquete_imagenUrlInvalida_lanzaReglaNegocioYConsultarVacioLanzaReglaNegocio() {
+        PaqueteAlquilerRequestDTO req = new PaqueteAlquilerRequestDTO(
+                "toro", "Toro", CategoriaAlquiler.MECANICO_RETO, "Desc",
+                "javascript:alert(1)", new BigDecimal("500000"), false,
+                4, 1, true, false, null, 1, true
+        );
+        when(paqueteRepository.existsByCodigoIgnoreCase("toro")).thenReturn(false);
+
+        assertThrows(ReglaNegocioException.class, () -> alquilerService.crearPaquete(req));
+        assertThrows(ReglaNegocioException.class, () -> alquilerService.consultarReservaPublica("", "123"));
     }
 }

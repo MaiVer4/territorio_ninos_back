@@ -3,6 +3,10 @@ package com.software.territoriodeninos.util;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.software.territoriodeninos.exception.ReglaNegocioException;
 
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+
 public enum MetodoPago {
     EFECTIVO,
     TARJETA,
@@ -14,6 +18,20 @@ public enum MetodoPago {
     DAVIPLATA,
     PSE,
     MIXTO;
+
+    public static final Set<MetodoPago> HABILITADOS_ONLINE = Collections.unmodifiableSet(EnumSet.of(
+            NEQUI,
+            PSE,
+            TARJETA,
+            TARJETA_DEBITO,
+            TARJETA_CREDITO,
+            DAVIPLATA,
+            TRANSFERENCIA
+    ));
+
+    public static boolean esHabilitadoOnline(MetodoPago metodo) {
+        return metodo != null && HABILITADOS_ONLINE.contains(metodo);
+    }
 
     @JsonCreator
     public static MetodoPago fromString(String value) {
