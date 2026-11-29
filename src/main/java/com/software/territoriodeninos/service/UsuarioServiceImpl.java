@@ -42,8 +42,9 @@ public class UsuarioServiceImpl implements UsuarioService {
 
     @Override
     public UsuarioResponseDTO registrar(UsuarioRegistroDTO registroDTO) {
-        if (usuarioRepository.existsByCorreo(registroDTO.getCorreo())) {
-            throw new ConflictoException("El correo " + registroDTO.getCorreo() + " ya está registrado");
+        String correoNormalizado = normalizarCorreo(registroDTO.getCorreo());
+        if (usuarioRepository.existsByCorreo(correoNormalizado)) {
+            throw new ConflictoException("El correo " + correoNormalizado + " ya está registrado");
         }
 
         NombreRol nombreRolEnum = parseRol(registroDTO.getNombreRol());
@@ -52,12 +53,13 @@ public class UsuarioServiceImpl implements UsuarioService {
                 .orElseThrow(() -> new RecursoNoEncontradoException("Rol " + registroDTO.getNombreRol() + " no encontrado"));
 
         Usuario usuario = new Usuario(
-                registroDTO.getNombre(),
-                registroDTO.getCorreo(),
+                registroDTO.getNombre().trim(),
+                correoNormalizado,
                 passwordEncoder.encode(registroDTO.getPassword()),
                 rol
         );
 
+        tokenBlacklistService.desbloquearUsuario(correoNormalizado);
         return usuarioMapper.toResponseDTO(usuarioRepository.save(usuario));
     }
 
@@ -73,15 +75,22 @@ public class UsuarioServiceImpl implements UsuarioService {
     @Override
     @Transactional(readOnly = true)
     public UsuarioResponseDTO obtenerPorId(Long id) {
-        Usuario usuario = findUsuarioById(id);
-
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
-            boolean esAdmin = auth.getAuthorities() != null && auth.getAuthorities().stream()
-                    .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority()));
-            if (!esAdmin && (usuario.getCorreo() == null || !usuario.getCorreo().equalsIgnoreCase(auth.getName()))) {
+        boolean tieneAuth = auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal());
+        boolean esAdmin = tieneAuth && auth.getAuthorities() != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority()));
+        if (tieneAuth && !esAdmin) {
+            Usuario actual = usuarioRepository.findByCorreo(normalizarCorreo(auth.getName())).orElse(null);
+            if (actual != null && !actual.getId().equals(id)) {
                 throw new AccessDeniedException("No tiene permisos para consultar el perfil de otro usuario.");
             }
+        }
+
+        Usuario usuario = findUsuarioById(id);
+
+        if (tieneAuth && !esAdmin
+                && (usuario.getCorreo() == null || !usuario.getCorreo().equalsIgnoreCase(auth.getName()))) {
+            throw new AccessDeniedException("No tiene permisos para consultar el perfil de otro usuario.");
         }
 
         if (!usuario.estaActivo()) {
@@ -94,9 +103,10 @@ public class UsuarioServiceImpl implements UsuarioService {
     @Override
     @Transactional(readOnly = true)
     public UsuarioResponseDTO obtenerPorCorreo(String correo) {
-        Usuario usuario = usuarioRepository.findByCorreoAndEstado(correo, EstadoUsuario.ACTIVO)
+        String correoNormalizado = normalizarCorreo(correo);
+        Usuario usuario = usuarioRepository.findByCorreoAndEstado(correoNormalizado, EstadoUsuario.ACTIVO)
                 .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Usuario con correo " + correo + " no encontrado o está inactivo"));
+                        "Usuario con correo " + correoNormalizado + " no encontrado o está inactivo"));
 
         return usuarioMapper.toResponseDTO(usuario);
     }
@@ -111,16 +121,17 @@ public class UsuarioServiceImpl implements UsuarioService {
         boolean cambioCorreo = false;
 
         if (StringUtils.hasText(updateDTO.getNombre())) {
-            usuario.setNombre(updateDTO.getNombre());
+            usuario.setNombre(updateDTO.getNombre().trim());
         }
 
         if (StringUtils.hasText(updateDTO.getCorreo())) {
-            if (!usuario.getCorreo().equalsIgnoreCase(updateDTO.getCorreo()) &&
-                    usuarioRepository.existsByCorreo(updateDTO.getCorreo())) {
-                throw new ConflictoException("El correo " + updateDTO.getCorreo() + " ya está en uso");
+            String nuevoCorreo = normalizarCorreo(updateDTO.getCorreo());
+            if (!usuario.getCorreo().equalsIgnoreCase(nuevoCorreo) &&
+                    usuarioRepository.existsByCorreo(nuevoCorreo)) {
+                throw new ConflictoException("El correo " + nuevoCorreo + " ya está en uso");
             }
-            if (!usuario.getCorreo().equalsIgnoreCase(updateDTO.getCorreo())) {
-                usuario.setCorreo(updateDTO.getCorreo());
+            if (!usuario.getCorreo().equalsIgnoreCase(nuevoCorreo)) {
+                usuario.setCorreo(nuevoCorreo);
                 cambioCorreo = true;
             }
         }
@@ -171,9 +182,19 @@ public class UsuarioServiceImpl implements UsuarioService {
         if (cambioCorreo) {
             tokenBlacklistService.revocarTokensEmitidosAntesDeAhora(correoAnterior);
             tokenBlacklistService.revocarTokensEmitidosAntesDeAhora(usuario.getCorreo());
+            if (usuario.getEstado() != EstadoUsuario.ACTIVO) {
+                tokenBlacklistService.desbloquearUsuario(correoAnterior);
+                tokenBlacklistService.bloquearUsuario(usuario.getCorreo());
+            } else {
+                tokenBlacklistService.desbloquearUsuario(usuario.getCorreo());
+            }
         }
 
         return usuarioMapper.toResponseDTO(usuario);
+    }
+
+    private String normalizarCorreo(String correo) {
+        return correo != null ? correo.trim().toLowerCase() : "";
     }
 
     @Override

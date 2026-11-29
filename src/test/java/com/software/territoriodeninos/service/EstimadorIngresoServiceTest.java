@@ -154,4 +154,20 @@ class EstimadorIngresoServiceTest {
         verify(tarifaTiempoRepository, never()).findById(anyLong());
         verify(tarifaTiempoRepository, never()).findAllById(anyCollection());
     }
+
+    @Test
+    void estimarProximoIngreso_conSobreaforoDescartaSlotsSobresalientesTempranos() {
+        atraccion.setCapacidadMaxima(2);
+        SesionJuego s1 = SesionJuego.builder().atraccion(atraccion).estadoSesion(EstadoSesionJuego.EN_CURSO).horaFin(ahora.plusMinutes(5)).build();
+        SesionJuego s2 = SesionJuego.builder().atraccion(atraccion).estadoSesion(EstadoSesionJuego.EN_CURSO).horaFin(ahora.plusMinutes(10)).build();
+        SesionJuego s3 = SesionJuego.builder().atraccion(atraccion).estadoSesion(EstadoSesionJuego.EN_CURSO).horaFin(ahora.plusMinutes(20)).build();
+
+        when(sesionJuegoRepository.findByAtraccionIdAndEstadoSesionIn(eq(1L), anyCollection()))
+                .thenReturn(List.of(s1, s2, s3));
+        when(ticketRepository.findEnEsperaPorAtraccion(eq(1L), any(), any())).thenReturn(List.of());
+
+        LocalDateTime proximo = estimador.estimarProximoIngreso(atraccion, ahora);
+
+        assertThat(proximo).isEqualTo(ahora.plusMinutes(10));
+    }
 }

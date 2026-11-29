@@ -110,4 +110,16 @@ class TokenBlacklistServiceTest {
         assertFalse(blacklistService.esSesionUsuarioRevocada(null, new Date()));
         assertFalse(blacklistService.esSesionUsuarioRevocada("   ", new Date()));
     }
+
+    @Test
+    @DisplayName("Token emitido en el mismo segundo previo al corte también queda revocado")
+    void revocarTokensMismoSegundo() {
+        String correo = "mismo.segundo@test.com";
+        Date issuedSameSecond = Date.from(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+
+        blacklistService.revocarTokensEmitidosAntesDeAhora(correo);
+
+        assertTrue(blacklistService.esSesionUsuarioRevocada(correo, issuedSameSecond));
+        assertTrue(blacklistService.estaRevocadoPorHash("no-existe") == false);
+    }
 }

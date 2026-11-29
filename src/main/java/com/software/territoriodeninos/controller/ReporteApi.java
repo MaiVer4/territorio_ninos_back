@@ -37,7 +37,10 @@ public interface ReporteApi {
             @RequestParam(required = false) String fechaFin,
 
             @Parameter(description = "ID del usuario cajero opcional", example = "2")
-            @RequestParam(required = false) Long usuarioId
+            @RequestParam(required = false) Long usuarioId,
+
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     );
 
     @Operation(
@@ -75,7 +78,10 @@ public interface ReporteApi {
             @RequestParam(required = false, defaultValue = "MENSUAL") String periodo,
 
             @Parameter(description = "Criterio de ordenación: USOS, INGRESOS, OCUPACION", example = "USOS")
-            @RequestParam(required = false, defaultValue = "USOS") String criterioOrden
+            @RequestParam(required = false, defaultValue = "USOS") String criterioOrden,
+
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     );
 
     @Operation(

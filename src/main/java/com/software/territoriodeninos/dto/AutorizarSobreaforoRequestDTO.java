@@ -1,6 +1,7 @@
 package com.software.territoriodeninos.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -18,5 +19,14 @@ public record AutorizarSobreaforoRequestDTO(
 
     @Size(max = 500, message = "El motivo no puede superar los 500 caracteres")
     @Schema(description = "Motivo operativo de la autorización", example = "Grupo familiar con un menor adicional")
-    String motivo
-) {}
+    String motivo,
+
+    @Email(message = "El correo del supervisor debe tener un formato válido")
+    @Size(max = 150, message = "El correo del supervisor no puede superar los 150 caracteres")
+    @Schema(description = "Correo opcional del administrador o coordinador que autoriza el sobreaforo", example = "admin@territoriodeninos.com")
+    String supervisorCorreo
+) {
+    public AutorizarSobreaforoRequestDTO(Long atraccionId, String claveSupervisor, String motivo) {
+        this(atraccionId, claveSupervisor, motivo, null);
+    }
+}

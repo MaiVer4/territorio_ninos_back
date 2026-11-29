@@ -72,18 +72,13 @@ public class ConciliacionTurnoServiceImpl implements ConciliacionTurnoService {
                 .map(TurnoCaja::getId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-        List<Venta> ventasLote = ventaRepository.findByTurnoCajaIdIn(turnoIds);
-        Map<Long, List<Venta>> ventasPorTurnoId = ventasLote != null && !ventasLote.isEmpty()
-                ? ventasLote.stream()
-                    .filter(v -> v.getTurnoCaja() != null && v.getTurnoCaja().getId() != null)
-                    .collect(Collectors.groupingBy(v -> v.getTurnoCaja().getId()))
-                : Collections.emptyMap();
+        Map<Long, ResumenVentasTurno> resumenPorTurnoId = cargarResumenVentasPorTurnos(turnoIds);
 
         return turnos.stream()
-                .map(t -> construirReporteTurno(
+                .map(t -> construirReporteTurnoDesdeResumen(
                         t,
                         nombresCajerosPorId.get(t.getUsuarioId()),
-                        ventasPorTurnoId.get(t.getId())
+                        resumenPorTurnoId.getOrDefault(t.getId(), ResumenVentasTurno.VACIO)
                 ))
                 .collect(Collectors.toList());
     }
@@ -200,13 +195,21 @@ public class ConciliacionTurnoServiceImpl implements ConciliacionTurnoService {
             duracionPromedioSegundos.put(atraccionId, avgSeconds);
         }
 
-        // Hora de mayor afluencia horaria (HU-37.02)
-        Map<Long, List<LocalDateTime>> iniciosPorAtraccion = new HashMap<>();
-        List<Object[]> rawHoras = sesionJuegoRepository.findHorasInicioPorPeriodo(fechaInicio, fechaFin);
-        for (Object[] row : rawHoras) {
-            Long atraccionId = (Long) row[0];
-            LocalDateTime hInicio = (LocalDateTime) row[1];
-            iniciosPorAtraccion.computeIfAbsent(atraccionId, k -> new ArrayList<>()).add(hInicio);
+        // Hora de mayor afluencia horaria agregada en SQL (HU-37.02)
+        Map<Long, Map<Integer, Long>> conteoHorasPorAtraccion = new HashMap<>();
+        List<Object[]> rawHoras = sesionJuegoRepository.countSesionesPorAtraccionYHora(fechaInicio, fechaFin);
+        if (rawHoras != null) {
+            for (Object[] row : rawHoras) {
+                if (row == null || row.length < 3 || row[0] == null || row[1] == null || row[2] == null) {
+                    continue;
+                }
+                Long atraccionId = ((Number) row[0]).longValue();
+                int hora = ((Number) row[1]).intValue();
+                long cantidad = ((Number) row[2]).longValue();
+                conteoHorasPorAtraccion
+                        .computeIfAbsent(atraccionId, k -> new HashMap<>())
+                        .merge(hora, cantidad, Long::sum);
+            }
         }
 
         // Horas operativas en el periodo para el cálculo de capacidad instalada (HU-37.03)
@@ -235,7 +238,7 @@ public class ConciliacionTurnoServiceImpl implements ConciliacionTurnoService {
                     : 0.0;
 
             // Determinación de franja horaria pico
-            String horaMayorAfluencia = calcularHoraPico(iniciosPorAtraccion.get(atraccionId));
+            String horaMayorAfluencia = calcularHoraPicoPorConteo(conteoHorasPorAtraccion.get(atraccionId));
 
             resultado.add(RotacionAtraccionDTO.builder()
                     .atraccionId(atraccionId)
@@ -261,17 +264,52 @@ public class ConciliacionTurnoServiceImpl implements ConciliacionTurnoService {
         return resultado;
     }
 
-    private ReporteTurnoDTO construirReporteTurno(TurnoCaja turno) {
-        return construirReporteTurno(turno, null, null);
+    private record ResumenVentasTurno(BigDecimal ventasEfectivo, BigDecimal ventasElectronico, int totalTransacciones) {
+        static final ResumenVentasTurno VACIO = new ResumenVentasTurno(
+                BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+                BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+                0
+        );
+    }
+
+    private Map<Long, ResumenVentasTurno> cargarResumenVentasPorTurnos(Set<Long> turnoIds) {
+        if (turnoIds == null || turnoIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Object[]> rows = ventaRepository.sumarVentasValidasPorTurnos(turnoIds);
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, BigDecimal> efectivoMap = new HashMap<>();
+        Map<Long, BigDecimal> electronicoMap = new HashMap<>();
+        Map<Long, Integer> transaccionesMap = new HashMap<>();
+        for (Object[] row : rows) {
+            if (row == null || row.length < 4 || row[0] == null) {
+                continue;
+            }
+            Long turnoId = ((Number) row[0]).longValue();
+            MetodoPago metodo = (MetodoPago) row[1];
+            BigDecimal monto = row[2] instanceof BigDecimal bd ? bd : BigDecimal.ZERO;
+            int conteo = ((Number) row[3]).intValue();
+            if (metodo == MetodoPago.EFECTIVO) {
+                efectivoMap.merge(turnoId, monto, BigDecimal::add);
+            } else {
+                electronicoMap.merge(turnoId, monto, BigDecimal::add);
+            }
+            transaccionesMap.merge(turnoId, conteo, Integer::sum);
+        }
+        Map<Long, ResumenVentasTurno> resumenes = new HashMap<>();
+        for (Long id : turnoIds) {
+            resumenes.put(id, new ResumenVentasTurno(
+                    efectivoMap.getOrDefault(id, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
+                    electronicoMap.getOrDefault(id, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
+                    transaccionesMap.getOrDefault(id, 0)
+            ));
+        }
+        return resumenes;
     }
 
     private ReporteTurnoDTO construirReporteTurno(TurnoCaja turno, String nombreCajeroPreCargado, List<Venta> ventasPreCargadas) {
-        String nombreCajero = nombreCajeroPreCargado != null
-                ? nombreCajeroPreCargado
-                : usuarioRepository.findById(turno.getUsuarioId())
-                        .map(Usuario::getNombre)
-                        .orElse("Cajero #" + turno.getUsuarioId());
-
         List<Venta> ventas = ventasPreCargadas != null
                 ? ventasPreCargadas
                 : ventaRepository.findByTurnoCajaIdOrderByFechaVentaDesc(turno.getId());
@@ -293,6 +331,27 @@ public class ConciliacionTurnoServiceImpl implements ConciliacionTurnoService {
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
+
+        return construirReporteTurnoDesdeResumen(
+                turno,
+                nombreCajeroPreCargado,
+                new ResumenVentasTurno(ventasEfectivo, ventasElectronico, ventasValidas.size())
+        );
+    }
+
+    private ReporteTurnoDTO construirReporteTurnoDesdeResumen(
+            TurnoCaja turno,
+            String nombreCajeroPreCargado,
+            ResumenVentasTurno resumenVentas
+    ) {
+        String nombreCajero = nombreCajeroPreCargado != null
+                ? nombreCajeroPreCargado
+                : usuarioRepository.findById(turno.getUsuarioId())
+                        .map(Usuario::getNombre)
+                        .orElse("Cajero #" + turno.getUsuarioId());
+
+        BigDecimal ventasEfectivo = resumenVentas.ventasEfectivo().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal ventasElectronico = resumenVentas.ventasElectronico().setScale(2, RoundingMode.HALF_UP);
 
         BigDecimal baseInicial = turno.getMontoBase() != null
                 ? turno.getMontoBase().setScale(2, RoundingMode.HALF_UP)
@@ -336,18 +395,15 @@ public class ConciliacionTurnoServiceImpl implements ConciliacionTurnoService {
                 .estadoConciliacion(estadoConciliacion)
                 .estadoTurno(turno.getEstado())
                 .totalFacturado(totalFacturado)
-                .totalTransacciones(ventasValidas.size())
+                .totalTransacciones(resumenVentas.totalTransacciones())
                 .observaciones(turno.getObservaciones())
                 .build();
     }
 
-    private String calcularHoraPico(List<LocalDateTime> fechas) {
-        if (fechas == null || fechas.isEmpty()) {
+    private String calcularHoraPicoPorConteo(Map<Integer, Long> conteoPorHora) {
+        if (conteoPorHora == null || conteoPorHora.isEmpty()) {
             return "Sin afluencia registrada";
         }
-
-        Map<Integer, Long> conteoPorHora = fechas.stream()
-                .collect(Collectors.groupingBy(LocalDateTime::getHour, Collectors.counting()));
 
         return conteoPorHora.entrySet().stream()
                 .max(Map.Entry.comparingByValue())

@@ -11,7 +11,13 @@ public interface TiendaService {
 
     List<CatalogoAtraccionOnlineDTO> obtenerCatalogoPublico();
 
-    CompraOnlineResponseDTO procesarCompraOnline(CompraOnlineRequestDTO request);
+    default CompraOnlineResponseDTO procesarCompraOnline(CompraOnlineRequestDTO request) {
+        return procesarCompraOnline(request, null);
+    }
+
+    CompraOnlineResponseDTO procesarCompraOnline(CompraOnlineRequestDTO request, String idempotencyKey);
+
+    CompraOnlineResponseDTO confirmarPagoWebhook(String rawPayload, String signatureHeader);
 
     default List<TicketOnlineDTO> consultarBoletosActivos(String documento, String correo) {
         return consultarBoletosActivos(documento, correo, null);

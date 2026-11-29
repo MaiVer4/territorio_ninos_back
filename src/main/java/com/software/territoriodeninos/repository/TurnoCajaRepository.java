@@ -2,15 +2,40 @@ package com.software.territoriodeninos.repository;
 
 import com.software.territoriodeninos.entity.TurnoCaja;
 import com.software.territoriodeninos.util.EstadoTurnoCaja;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface TurnoCajaRepository extends JpaRepository<TurnoCaja, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM TurnoCaja t WHERE t.id = :id")
+    Optional<TurnoCaja> findByIdForUpdate(@Param("id") Long id);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE TurnoCaja t SET t.ventasEfectivoSistema = COALESCE(t.ventasEfectivoSistema, 0) + :monto WHERE t.id = :turnoId AND t.estado = com.software.territoriodeninos.util.EstadoTurnoCaja.ABIERTO")
+    int acumularEfectivoSiAbierto(@Param("turnoId") Long turnoId, @Param("monto") BigDecimal monto);
+
+    List<TurnoCaja> findByFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(
+            LocalDateTime inicio,
+            LocalDateTime finExclusivo
+    );
+
+    List<TurnoCaja> findByUsuarioIdAndFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(
+            Long usuarioId,
+            LocalDateTime inicio,
+            LocalDateTime finExclusivo
+    );
 
     /**
      * Consulta turnos de caja en un rango de fechas de apertura ordenados descendentemente.
@@ -54,16 +79,7 @@ public interface TurnoCajaRepository extends JpaRepository<TurnoCaja, Long> {
      */
     List<TurnoCaja> findByUsuarioIdOrderByFechaAperturaDesc(Long usuarioId);
 
-    /**
-     * Consulta el histórico de turnos de un cajero específico filtrado por rango de fechas.
-     */
-    List<TurnoCaja> findByUsuarioIdAndFechaAperturaBetweenOrderByFechaAperturaDesc(
-            Long usuarioId,
-            LocalDateTime inicio,
-            LocalDateTime fin
-    );
-
-    /**
+/**
      * Consulta turnos cerrados filtrando por rango de fechas y opcionalmente cajero (HU-36.01).
      */
     @org.springframework.data.jpa.repository.Query("""
@@ -80,12 +96,4 @@ public interface TurnoCajaRepository extends JpaRepository<TurnoCaja, Long> {
             @org.springframework.data.repository.query.Param("usuarioId") Long usuarioId
     );
 
-    /**
-     * Consulta derivada para turnos filtrados por estado y rango de fechas (HU-36.01).
-     */
-    List<TurnoCaja> findByEstadoAndFechaAperturaBetweenOrderByFechaCierreDesc(
-            EstadoTurnoCaja estado,
-            LocalDateTime inicio,
-            LocalDateTime fin
-    );
 }

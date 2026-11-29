@@ -33,7 +33,7 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
         LocalDateTime fechaFin = fin != null ? fin : LocalDateTime.now();
         LocalDateTime fechaInicio = inicio != null ? inicio : fechaFin.minusDays(7);
 
-        List<Object[]> rawHoras = sesionJuegoRepository.findHorasInicioPorPeriodo(fechaInicio, fechaFin);
+        List<Object[]> rawHoras = sesionJuegoRepository.countSesionesPorHoraEnPeriodo(fechaInicio, fechaFin);
 
         // Agrupación en intervalos de 1 hora entre las 08:00 y las 20:00 (HU-40.02)
         Map<Integer, Long> conteoPorHora = new HashMap<>();
@@ -42,13 +42,16 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
         }
 
         long totalEnRango = 0;
-        for (Object[] row : rawHoras) {
-            LocalDateTime horaInicio = (LocalDateTime) row[1];
-            if (horaInicio != null) {
-                int hour = horaInicio.getHour();
+        if (rawHoras != null) {
+            for (Object[] row : rawHoras) {
+                if (row == null || row.length < 2 || row[0] == null || row[1] == null) {
+                    continue;
+                }
+                int hour = ((Number) row[0]).intValue();
+                long cantidad = ((Number) row[1]).longValue();
                 if (hour >= 8 && hour < 20) {
-                    conteoPorHora.put(hour, conteoPorHora.get(hour) + 1);
-                    totalEnRango++;
+                    conteoPorHora.put(hour, conteoPorHora.get(hour) + cantidad);
+                    totalEnRango += cantidad;
                 }
             }
         }
@@ -138,7 +141,7 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
         LocalDateTime inicio = hace7Dias.atStartOfDay();
         LocalDateTime fin = hoy.atTime(java.time.LocalTime.MAX);
 
-        List<Venta> ventas = ventaRepository.findByFechaVentaBetweenOrderByFechaVentaDesc(inicio, fin);
+        List<Object[]> rawDiario = ventaRepository.sumVentasDiariasPorRango(inicio, fin);
 
         Map<LocalDate, BigDecimal> ingresosPorDia = new HashMap<>();
         for (int i = 0; i < 7; i++) {
@@ -146,13 +149,19 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
         }
 
         BigDecimal total7Dias = BigDecimal.ZERO;
-        for (Venta venta : ventas) {
-            if (venta.getEstadoVenta() == EstadoVenta.PAGADO || venta.getEstadoVenta() == EstadoVenta.COMPLETADA) {
-                LocalDate dia = venta.getFechaVenta().toLocalDate();
-                BigDecimal actual = ingresosPorDia.getOrDefault(dia, BigDecimal.ZERO);
-                BigDecimal nuevo = actual.add(venta.getMontoTotal() != null ? venta.getMontoTotal() : BigDecimal.ZERO);
-                ingresosPorDia.put(dia, nuevo);
-                total7Dias = total7Dias.add(venta.getMontoTotal() != null ? venta.getMontoTotal() : BigDecimal.ZERO);
+        if (rawDiario != null) {
+            for (Object[] row : rawDiario) {
+                if (row == null || row.length < 4 || row[0] == null || row[1] == null || row[2] == null) {
+                    continue;
+                }
+                LocalDate dia = LocalDate.of(
+                        ((Number) row[0]).intValue(),
+                        ((Number) row[1]).intValue(),
+                        ((Number) row[2]).intValue()
+                );
+                BigDecimal monto = row[3] instanceof BigDecimal bd ? bd : BigDecimal.ZERO;
+                ingresosPorDia.merge(dia, monto, BigDecimal::add);
+                total7Dias = total7Dias.add(monto);
             }
         }
 
@@ -198,21 +207,25 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
         LocalDateTime inicio = rango[0];
         LocalDateTime fin = rango[1];
 
-        List<Venta> ventas = ventaRepository.findByFechaVentaBetweenOrderByFechaVentaDesc(inicio, fin);
-
-        // Ventas reales (COP) y tiquetes agrupados por hora de venta
+        // Ventas reales (COP) y tiquetes agrupados por hora de venta en SQL
         Map<Integer, BigDecimal> montoPorHora = new TreeMap<>();
         Map<Integer, Long> conteoPorHora = new TreeMap<>();
         for (int h = HORA_APERTURA; h < HORA_CIERRE; h++) {
             montoPorHora.put(h, BigDecimal.ZERO);
             conteoPorHora.put(h, 0L);
         }
-        for (Venta venta : ventas) {
-            if (!esVentaValida(venta)) continue;
-            int hora = venta.getFechaVenta().getHour();
-            BigDecimal monto = venta.getMontoTotal() != null ? venta.getMontoTotal() : BigDecimal.ZERO;
-            montoPorHora.merge(hora, monto, BigDecimal::add);
-            conteoPorHora.merge(hora, 1L, Long::sum);
+        List<Object[]> rawPorHora = ventaRepository.sumVentasPorHoraEnRango(inicio, fin);
+        if (rawPorHora != null) {
+            for (Object[] row : rawPorHora) {
+                if (row == null || row.length < 3 || row[0] == null) {
+                    continue;
+                }
+                int hora = ((Number) row[0]).intValue();
+                BigDecimal monto = row[1] instanceof BigDecimal bd ? bd : BigDecimal.ZERO;
+                long conteo = row[2] != null ? ((Number) row[2]).longValue() : 0L;
+                montoPorHora.merge(hora, monto, BigDecimal::add);
+                conteoPorHora.merge(hora, conteo, Long::sum);
+            }
         }
 
         List<ReporteGraficosDTO.VentaPorHoraDTO> ventasPorHora = new ArrayList<>();
@@ -249,10 +262,37 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
                     .build());
         }
 
+        // Evolución semanal real agrupada en semanas del mes en SQL (días 1-7, 8-14, 15-21, 22-fin)
+        BigDecimal[] montosSemana = new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
+        long[] conteosSemana = new long[]{0L, 0L, 0L, 0L};
+        List<Object[]> rawDiarioMes = ventaRepository.sumVentasDiariasPorRango(inicio, fin);
+        if (rawDiarioMes != null) {
+            for (Object[] row : rawDiarioMes) {
+                if (row == null || row.length < 5 || row[2] == null) {
+                    continue;
+                }
+                int diaMes = ((Number) row[2]).intValue();
+                int idxSemana = Math.min(3, (diaMes - 1) / 7);
+                BigDecimal monto = row[3] instanceof BigDecimal bd ? bd : BigDecimal.ZERO;
+                long conteo = row[4] != null ? ((Number) row[4]).longValue() : 0L;
+                montosSemana[idxSemana] = montosSemana[idxSemana].add(monto);
+                conteosSemana[idxSemana] += conteo;
+            }
+        }
+        List<ReporteGraficosDTO.EvolucionMensualDTO> evolucionMensual = new ArrayList<>();
+        for (int s = 0; s < 4; s++) {
+            evolucionMensual.add(ReporteGraficosDTO.EvolucionMensualDTO.builder()
+                    .etiquetaSemana("Sem " + (s + 1))
+                    .ingresosCop(montosSemana[s])
+                    .afluencia(conteosSemana[s])
+                    .build());
+        }
+
         return ReporteGraficosDTO.builder()
                 .ventasPorHora(ventasPorHora)
                 .evolucionSemanal(evolucion)
                 .distribucionMetodosPago(metodos)
+                .evolucionMensual(evolucionMensual)
                 .build();
     }
 

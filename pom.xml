@@ -121,6 +121,12 @@
 			<version>1.11.0</version>
 		</dependency>
 
+		<!-- Caching acotado O(1) para seguridad y catálogo -->
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+
 		<!-- Development Tools -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

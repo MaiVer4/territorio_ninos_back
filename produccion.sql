@@ -769,7 +769,7 @@ COPY public.clientes (id, apellidos, correo, fecha_registro, nombres, numero_doc
 --
 
 COPY public.configuracion_parque (id, direccion, nit, nombre_parque, pie_ticket_legal, telefono, tiempo_gracia_general_segundos, ancho_papel_mm, ciudad, mensaje_pie, nombre_comercial, politicas_seguridad, razon_social, aplica_impuesto, porcentaje_impuesto) FROM stdin;
-1	Av. Bolívar # 14N-55	901.458.789-2	Territorio de Niños	Uso obligatorio de medias antideslizantes.\nEl parque no se hace responsable por objetos olvidados.	+57 310 456 7890	90	80	Armenia, Quindío	¡Gracias por su visita a Territorio de Niños!	Territorio de Niños	Uso obligatorio de medias antideslizantes.\nEl parque no se hace responsable por objetos olvidados.	Territorio de Niños S.A.S.	t	0.00
+1	Frente al Estadio Centenario	901.458.789-2	Territorio de Niños	Uso obligatorio de medias antideslizantes.\nEl parque no se hace responsable por objetos olvidados.	+57 318 822 3667	90	80	Armenia, Quindío	¡Gracias por su visita a Territorio de Niños!	Territorio de Niños	Uso obligatorio de medias antideslizantes.\nEl parque no se hace responsable por objetos olvidados.	Territorio de Niños S.A.S.	t	0.00
 \.
 
 

@@ -592,9 +592,9 @@ class OperacionServiceImplTest {
         )).thenReturn(Optional.of(asignacion));
         when(sesionJuegoRepository.countByAtraccionIdAndEstadoSesionIn(eq(10L), any())).thenReturn(3);
 
-        when(ticketRepository.findByUuidCodigoStartingWith("a53d60")).thenReturn(List.of(ticket));
+        when(ticketRepository.findByUuidCodigoStartingWith("a53d6012")).thenReturn(List.of(ticket));
 
-        EscaneoQrRequestDTO request = new EscaneoQrRequestDTO("BOL-A53D60", 10L, LocalDateTime.now());
+        EscaneoQrRequestDTO request = new EscaneoQrRequestDTO("BOL-A53D6012", 10L, LocalDateTime.now());
 
         ValidacionTicketResponseDTO response = operacionService.escanearTicket(request, authentication, "192.168.1.100");
 
@@ -1201,6 +1201,9 @@ class OperacionServiceImplTest {
         when(authentication.getName()).thenReturn("carlos@territoriodeninos.com");
         when(usuarioRepository.findByCorreo("carlos@territoriodeninos.com")).thenReturn(Optional.of(operario));
         when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(asignacionRepository.findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
+                eq(5L), eq(LocalDate.now()), eq(EstadoAsignacion.ACTIVA)
+        )).thenReturn(Optional.of(asignacion));
 
         AutorizarSobreaforoRequestDTO req = new AutorizarSobreaforoRequestDTO(10L, "PIN-SEG-9988", "Hermano menor");
 
@@ -1218,12 +1221,60 @@ class OperacionServiceImplTest {
         when(authentication.getName()).thenReturn("carlos@territoriodeninos.com");
         when(usuarioRepository.findByCorreo("carlos@territoriodeninos.com")).thenReturn(Optional.of(operario));
         when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(asignacionRepository.findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
+                eq(5L), eq(LocalDate.now()), eq(EstadoAsignacion.ACTIVA)
+        )).thenReturn(Optional.of(asignacion));
         when(usuarioRepository.findByRolNombre(NombreRol.ADMINISTRADOR)).thenReturn(List.of(admin));
         when(passwordEncoder.matches("AdminSecret99", "$2a$10$hashedAdminPassword")).thenReturn(true);
 
         AutorizarSobreaforoRequestDTO req = new AutorizarSobreaforoRequestDTO(10L, "AdminSecret99", "Autorización gerencial");
 
         assertDoesNotThrow(() -> operacionService.autorizarSobreaforo(req, authentication));
+    }
+
+    @Test
+    @DisplayName("autorizarSobreaforo - Con supervisorCorreo verifica un único supervisor sin barrer roles")
+    void autorizarSobreaforo_conSupervisorCorreo_verificaSoloEseSupervisor() {
+        operacionService.setSupervisorPin("");
+        admin.setPassword("$2a$10$hashedAdminPassword");
+
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("carlos@territoriodeninos.com");
+        when(authentication.getName()).thenReturn("carlos@territoriodeninos.com");
+        when(usuarioRepository.findByCorreo("carlos@territoriodeninos.com")).thenReturn(Optional.of(operario));
+        when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(asignacionRepository.findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
+                eq(5L), eq(LocalDate.now()), eq(EstadoAsignacion.ACTIVA)
+        )).thenReturn(Optional.of(asignacion));
+        when(usuarioRepository.findByCorreo("admin@territoriodeninos.com")).thenReturn(Optional.of(admin));
+        when(passwordEncoder.matches("AdminSecret99", "$2a$10$hashedAdminPassword")).thenReturn(true);
+
+        AutorizarSobreaforoRequestDTO req = new AutorizarSobreaforoRequestDTO(
+                10L, "AdminSecret99", "Autorización nominal", "ADMIN@territoriodeninos.com"
+        );
+
+        assertDoesNotThrow(() -> operacionService.autorizarSobreaforo(req, authentication));
+        verify(usuarioRepository, never()).findByRolNombre(any());
+    }
+
+    @Test
+    @DisplayName("autorizarSobreaforo - Lanza EstacionNoAutorizadaException si el operario no está asignado a esa atracción")
+    void autorizarSobreaforo_operarioSinEstacionAsignada_lanzaEstacionNoAutorizada() {
+        operacionService.setSupervisorPin("PIN-SEG-9988");
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("carlos@territoriodeninos.com");
+        when(authentication.getName()).thenReturn("carlos@territoriodeninos.com");
+        when(usuarioRepository.findByCorreo("carlos@territoriodeninos.com")).thenReturn(Optional.of(operario));
+        when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(asignacionRepository.findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
+                eq(5L), eq(LocalDate.now()), eq(EstadoAsignacion.ACTIVA)
+        )).thenReturn(Optional.empty());
+        when(asignacionRepository.findByUsuarioIdAndEstado(5L, EstadoAsignacion.ACTIVA)).thenReturn(Optional.empty());
+
+        AutorizarSobreaforoRequestDTO req = new AutorizarSobreaforoRequestDTO(10L, "PIN-SEG-9988", "Motivo");
+
+        assertThrows(EstacionNoAutorizadaException.class,
+                () -> operacionService.autorizarSobreaforo(req, authentication));
     }
 
     @Test
@@ -1235,6 +1286,9 @@ class OperacionServiceImplTest {
         when(authentication.getName()).thenReturn("carlos@territoriodeninos.com");
         when(usuarioRepository.findByCorreo("carlos@territoriodeninos.com")).thenReturn(Optional.of(operario));
         when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(asignacionRepository.findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
+                eq(5L), eq(LocalDate.now()), eq(EstadoAsignacion.ACTIVA)
+        )).thenReturn(Optional.of(asignacion));
         when(usuarioRepository.findByRolNombre(NombreRol.ADMINISTRADOR)).thenReturn(List.of());
         when(usuarioRepository.findByRolNombre(NombreRol.COORDINADOR)).thenReturn(List.of());
 
@@ -1306,6 +1360,9 @@ class OperacionServiceImplTest {
         when(authentication.getName()).thenReturn("carlos@territoriodeninos.com");
         when(usuarioRepository.findByCorreo("carlos@territoriodeninos.com")).thenReturn(Optional.of(operario));
         when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(asignacionRepository.findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
+                eq(5L), eq(LocalDate.now()), eq(EstadoAsignacion.ACTIVA)
+        )).thenReturn(Optional.of(asignacion));
         when(usuarioRepository.findByRolNombre(NombreRol.ADMINISTRADOR)).thenReturn(List.of());
         when(usuarioRepository.findByRolNombre(NombreRol.COORDINADOR)).thenReturn(List.of());
 
@@ -1317,5 +1374,146 @@ class OperacionServiceImplTest {
 
         assertThrows(CuentaBloqueadaException.class,
                 () -> operacionService.autorizarSobreaforo(reqInvalido, authentication));
+    }
+
+    @Test
+    @DisplayName("registrarSalida - Desde PAUSADA cierra LogIncidentePausa abierto sin calcular exceso falso")
+    void registrarSalida_desdePausada_cierraPausaSinExcesoFalso() {
+        LocalDateTime now = LocalDateTime.now();
+        ticket.setEstadoTicket(EstadoTicket.PAUSADO);
+        SesionJuego sesionPausada = SesionJuego.builder()
+                .id(300L)
+                .ticket(ticket)
+                .atraccion(atraccion)
+                .menor(menor)
+                .operario(operario)
+                .horaInicio(now.minusMinutes(30))
+                .horaFin(now.minusMinutes(15))
+                .tiempoRestantePausa(600)
+                .fechaPausa(now.minusMinutes(5))
+                .segundosExceso(0)
+                .estadoSesion(EstadoSesionJuego.PAUSADA)
+                .build();
+
+        LogIncidentePausa logAbierto = LogIncidentePausa.builder()
+                .id(90L)
+                .sesionJuego(sesionPausada)
+                .atraccion(atraccion)
+                .operario(operario)
+                .motivo("Descanso")
+                .tipoPausa("OPERATIVA")
+                .fechaInicioPausa(now.minusMinutes(5))
+                .build();
+
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("admin@territoriodeninos.com");
+        when(authentication.getName()).thenReturn("admin@territoriodeninos.com");
+        when(usuarioRepository.findByCorreo("admin@territoriodeninos.com")).thenReturn(Optional.of(admin));
+        when(sesionJuegoRepository.findById(300L)).thenReturn(Optional.of(sesionPausada));
+        when(logIncidentePausaRepository.findFirstBySesionJuegoIdAndFechaFinPausaIsNullOrderByFechaInicioPausaDesc(300L))
+                .thenReturn(Optional.of(logAbierto));
+
+        SesionJuegoResponseDTO response = operacionService.registrarSalida(300L, authentication);
+
+        assertEquals(0, response.segundosExceso());
+        assertNotNull(logAbierto.getFechaFinPausa());
+        assertTrue(logAbierto.getDuracionSegundos() >= 295);
+        verify(logIncidentePausaRepository).save(logAbierto);
+        verify(sesionJuegoRepository).save(sesionPausada);
+    }
+
+    @Test
+    @DisplayName("descontarIntento - Rechaza si sesión está PAUSADA o si la atracción es TEMPORIZADA")
+    void descontarIntento_pausadaOTemporizada_lanzaReglaNegocio() {
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("admin@territoriodeninos.com");
+        when(authentication.getName()).thenReturn("admin@territoriodeninos.com");
+        when(usuarioRepository.findByCorreo("admin@territoriodeninos.com")).thenReturn(Optional.of(admin));
+
+        SesionJuego sesionPausada = SesionJuego.builder()
+                .id(301L)
+                .ticket(ticket)
+                .atraccion(otraAtraccion)
+                .menor(menor)
+                .operario(admin)
+                .intentosRestantes(2)
+                .estadoSesion(EstadoSesionJuego.PAUSADA)
+                .build();
+        when(sesionJuegoRepository.findById(301L)).thenReturn(Optional.of(sesionPausada));
+
+        RegistroIntentoEventoDTO req = new RegistroIntentoEventoDTO(1, 10, "Intento");
+        assertThrows(ReglaNegocioException.class, () -> operacionService.descontarIntento(301L, req, authentication));
+
+        SesionJuego sesionTemporizada = SesionJuego.builder()
+                .id(302L)
+                .ticket(ticket)
+                .atraccion(atraccion)
+                .menor(menor)
+                .operario(admin)
+                .intentosRestantes(2)
+                .estadoSesion(EstadoSesionJuego.EN_CURSO)
+                .build();
+        when(sesionJuegoRepository.findById(302L)).thenReturn(Optional.of(sesionTemporizada));
+
+        assertThrows(ReglaNegocioException.class, () -> operacionService.descontarIntento(302L, req, authentication));
+    }
+
+    @Test
+    @DisplayName("iniciarSesion - Valida edad del menor y rechaza por fuera de rango")
+    void iniciarSesion_menorFueraDeRangoEdad_lanzaTicketInvalido() {
+        Menor menorMuyPequeno = Menor.builder()
+                .id(99L)
+                .nombreCompleto("Bebé Pérez")
+                .edad(1)
+                .fechaNacimiento(LocalDate.now().minusYears(1))
+                .cliente(cliente)
+                .build();
+        Ticket ticketBebe = Ticket.builder()
+                .uuidCodigo(ticketUuid)
+                .detalleVenta(detalleVenta)
+                .menor(menorMuyPequeno)
+                .estadoTicket(EstadoTicket.PAGADO)
+                .fechaEmision(LocalDateTime.now())
+                .build();
+
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("admin@territoriodeninos.com");
+        when(authentication.getName()).thenReturn("admin@territoriodeninos.com");
+        when(usuarioRepository.findByCorreo("admin@territoriodeninos.com")).thenReturn(Optional.of(admin));
+        when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(sesionJuegoRepository.countByAtraccionIdAndEstadoSesionIn(eq(10L), any())).thenReturn(0);
+        when(ticketRepository.findByUuidCodigo(ticketUuid)).thenReturn(Optional.of(ticketBebe));
+
+        TicketInvalidoOperacionException ex = assertThrows(TicketInvalidoOperacionException.class,
+                () -> operacionService.iniciarSesion(new InicioSesionRequestDTO(ticketUuid, 10L, LocalDateTime.now()), authentication));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatus());
+        verify(sesionJuegoRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("escanearTicket - Rechaza prefijo < 8 hex chars y lanza ConflictoException si es ambiguo")
+    void escanearTicket_prefijoCortoOAmbiguo() {
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("carlos@territoriodeninos.com");
+        when(authentication.getName()).thenReturn("carlos@territoriodeninos.com");
+        when(usuarioRepository.findByCorreo("carlos@territoriodeninos.com")).thenReturn(Optional.of(operario));
+        when(atraccionRepository.findById(10L)).thenReturn(Optional.of(atraccion));
+        when(asignacionRepository.findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
+                eq(5L), eq(LocalDate.now()), eq(EstadoAsignacion.ACTIVA)
+        )).thenReturn(Optional.of(asignacion));
+        when(sesionJuegoRepository.countByAtraccionIdAndEstadoSesionIn(eq(10L), any())).thenReturn(0);
+
+        // Prefijo corto (< 8 hex chars) no debe consultar repositorio por prefijo
+        EscaneoQrRequestDTO reqCorto = new EscaneoQrRequestDTO("BOL-A53D60", 10L, LocalDateTime.now());
+        assertThrows(RecursoNoEncontradoException.class,
+                () -> operacionService.escanearTicket(reqCorto, authentication, "127.0.0.1"));
+        verify(ticketRepository, never()).findByUuidCodigoStartingWith("a53d60");
+
+        // Prefijo >= 8 con múltiples coincidencias lanza ConflictoException
+        Ticket otroTicket = Ticket.builder().uuidCodigo(UUID.randomUUID()).build();
+        when(ticketRepository.findByUuidCodigoStartingWith("a53d6012")).thenReturn(List.of(ticket, otroTicket));
+        EscaneoQrRequestDTO reqAmbiguo = new EscaneoQrRequestDTO("BOL-A53D6012", 10L, LocalDateTime.now());
+        assertThrows(ConflictoException.class,
+                () -> operacionService.escanearTicket(reqAmbiguo, authentication, "127.0.0.1"));
     }
 }

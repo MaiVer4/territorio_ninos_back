@@ -78,8 +78,11 @@ public class VentaController implements VentaApi {
     @Override
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('TAQUILLERO', 'ADMINISTRADOR')")
-    public ResponseEntity<VentaResponseDTO> obtenerVenta(@PathVariable Long id) {
-        return ResponseEntity.ok(ventaService.obtenerVentaPorId(id));
+    public ResponseEntity<VentaResponseDTO> obtenerVenta(
+            @PathVariable Long id,
+            Authentication auth
+    ) {
+        return ResponseEntity.ok(ventaService.obtenerVentaPorId(id, auth));
     }
 
     @Override

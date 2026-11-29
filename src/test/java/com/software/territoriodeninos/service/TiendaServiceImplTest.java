@@ -186,7 +186,7 @@ class TiendaServiceImplTest {
         DetalleVenta detalleMock = DetalleVenta.builder().id(5L).venta(ventaMock).atraccion(atraccionActiva).build();
         when(detalleVentaRepository.save(any(DetalleVenta.class))).thenReturn(detalleMock);
 
-        when(ticketRepository.save(any(Ticket.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(ticketRepository.saveAll(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
 
         CompraOnlineResponseDTO response = tiendaService.procesarCompraOnline(req);
 
@@ -198,7 +198,11 @@ class TiendaServiceImplTest {
         assertEquals(2, response.tickets().size());
         assertEquals("Lucas", response.tickets().get(0).menorNombre());
         verify(emailService, times(1)).enviarBoletasCompraOnline(any(), any(), any(), any(), any(), any(), any(), any());
-        verify(auditoriaTicketRepository, times(2)).save(any(AuditoriaTicket.class));
+        verify(auditoriaTicketRepository, times(1)).saveAll(argThat(lista -> {
+            int count = 0;
+            for (AuditoriaTicket ignored : lista) count++;
+            return count == 2;
+        }));
         verify(atraccionService, times(1)).invalidarCacheCatalogo();
     }
 
@@ -250,8 +254,6 @@ class TiendaServiceImplTest {
     @DisplayName("obtenerCatalogoPublico - Calcula ocupacionActual, cuposLibres y horaProximoIngreso para atracción llena")
     void obtenerCatalogoPublico_AtraccionLlena_IncluyeHoraEstimada() {
         atraccionActiva.setCapacidadMaxima(2);
-        SesionJuego s1 = SesionJuego.builder().id(1L).atraccion(atraccionActiva).estadoSesion(EstadoSesionJuego.EN_CURSO).build();
-        SesionJuego s2 = SesionJuego.builder().id(2L).atraccion(atraccionActiva).estadoSesion(EstadoSesionJuego.PAUSADA).build();
         LocalDateTime horaEstimada = LocalDateTime.of(2026, 11, 20, 16, 20);
 
         when(atraccionRepository.findByEstadoInOrderByNombreAsc(List.of(EstadoAtraccion.ACTIVO)))
@@ -261,7 +263,8 @@ class TiendaServiceImplTest {
         when(tarifaEventoRepository.findByAtraccionIdInAndActivoTrueOrderByIntentosAsc(List.of(1L)))
                 .thenReturn(List.of());
         when(configuracionParqueRepository.findFirstByOrderByIdAsc()).thenReturn(Optional.empty());
-        when(sesionJuegoRepository.findByAtraccionIdInAndEstadoSesionIn(any(), any())).thenReturn(List.of(s1, s2));
+        when(sesionJuegoRepository.countActivasPorAtraccionIds(eq(List.of(1L)), any()))
+                .thenReturn(List.<Object[]>of(new Object[]{1L, 2L}));
         when(estimadorIngresoService.estimarProximoIngresoBatch(any(), any(), any()))
                 .thenReturn(java.util.Map.of(1L, horaEstimada));
 
@@ -302,10 +305,10 @@ class TiendaServiceImplTest {
                 .thenReturn(List.of(h1, h2));
 
         List<Ticket> guardados = new java.util.ArrayList<>();
-        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> {
-            Ticket t = inv.getArgument(0);
-            guardados.add(t);
-            return t;
+        when(ticketRepository.saveAll(anyList())).thenAnswer(inv -> {
+            List<Ticket> lote = inv.getArgument(0);
+            guardados.addAll(lote);
+            return lote;
         });
 
         CompraOnlineResponseDTO response = tiendaService.procesarCompraOnline(req);
@@ -361,5 +364,176 @@ class TiendaServiceImplTest {
         assertEquals("15 min", res.get(0).modalidadTexto());
         assertEquals(horaEstimada, res.get(0).horaIngresoEstimada());
         assertEquals("17:45 (aprox.)", res.get(0).ingresoTexto());
+    }
+
+    @Test
+    @DisplayName("procesarCompraOnline - Desglosa IVA incluido del 19% sin sumar impuesto extra encima del precio publicado")
+    void procesarCompraOnline_ConIva19_AplicaIvaIncluido() {
+        ConfiguracionParque configIva = ConfiguracionParque.builder()
+                .aplicaImpuesto(true)
+                .porcentajeImpuesto(new BigDecimal("19.00"))
+                .build();
+        ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Lucas", 6, 2);
+        CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
+                "1098765432", "Carlos", "Mendoza", "3101234567",
+                "carlos@gmail.com", MetodoPago.NEQUI, List.of(item), null
+        );
+
+        when(clienteRepository.findByNumeroDocumento("1098765432")).thenReturn(Optional.of(clienteExistente));
+        when(configuracionParqueRepository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configIva));
+        when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionActiva));
+        when(tarifaTiempoRepository.findById(100L)).thenReturn(Optional.of(tarifaTiempo));
+        when(menorRepository.findByClienteIdAndNombreCompletoIgnoreCase(10L, "Lucas"))
+                .thenReturn(Optional.of(Menor.builder().id(20L).nombreCompleto("Lucas").edad(6).cliente(clienteExistente).build()));
+        when(ventaRepository.save(any(Venta.class))).thenAnswer(inv -> {
+            Venta v = inv.getArgument(0);
+            v.setId(88L);
+            return v;
+        });
+        when(detalleVentaRepository.save(any(DetalleVenta.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        CompraOnlineResponseDTO res = tiendaService.procesarCompraOnline(req);
+
+        assertEquals(new BigDecimal("25210.08"), res.subtotal());
+        assertEquals(new BigDecimal("4789.92"), res.impuestos());
+        assertEquals(new BigDecimal("30000.00"), res.total());
+    }
+
+    @Test
+    @DisplayName("procesarCompraOnline - Idempotency-Key devuelve la orden existente sin duplicar venta ni tickets")
+    void procesarCompraOnline_ConIdempotencyKey_NoDuplica() {
+        ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Lucas", 6, 1);
+        CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
+                "1098765432", "Carlos", "Mendoza", "3101234567",
+                "carlos@gmail.com", MetodoPago.NEQUI, List.of(item), null
+        );
+        Venta existente = Venta.builder()
+                .id(77L)
+                .cliente(clienteExistente)
+                .codigoOrden("ORD-IDEM-777")
+                .idempotencyKey("idem-abc")
+                .subtotal(BigDecimal.valueOf(15000))
+                .impuestos(BigDecimal.ZERO)
+                .montoTotal(BigDecimal.valueOf(15000))
+                .metodoPago(MetodoPago.NEQUI)
+                .estadoVenta(EstadoVenta.PAGADO)
+                .fechaVenta(LocalDateTime.now())
+                .build();
+        when(ventaRepository.findByIdempotencyKey("idem-abc")).thenReturn(Optional.of(existente));
+        when(ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(77L)).thenReturn(List.of());
+
+        CompraOnlineResponseDTO res = tiendaService.procesarCompraOnline(req, "idem-abc");
+
+        assertEquals("ORD-IDEM-777", res.codigoOrden());
+        verify(ventaRepository, never()).save(any());
+        verifyNoInteractions(emailService);
+    }
+
+    @Test
+    @DisplayName("procesarCompraOnline - Protege PII y no asocia menor si el correo no coincide con cliente existente")
+    void procesarCompraOnline_CorreoNoCoincide_NoExponeNombreNiAsociaMenor() {
+        ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Sofía", 6, 1);
+        CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
+                "1098765432", "Atacante", "Externo", "3000000000",
+                "otro@correo.com", MetodoPago.NEQUI, List.of(item), null
+        );
+
+        when(clienteRepository.findByNumeroDocumento("1098765432")).thenReturn(Optional.of(clienteExistente));
+        when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionActiva));
+        when(tarifaTiempoRepository.findById(100L)).thenReturn(Optional.of(tarifaTiempo));
+        when(ventaRepository.save(any(Venta.class))).thenAnswer(inv -> {
+            Venta v = inv.getArgument(0);
+            v.setId(91L);
+            return v;
+        });
+        when(detalleVentaRepository.save(any(DetalleVenta.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        CompraOnlineResponseDTO res = tiendaService.procesarCompraOnline(req);
+
+        assertEquals("Atacante Externo", res.clienteNombreCompleto());
+        verifyNoInteractions(menorRepository);
+    }
+
+    @Test
+    @DisplayName("procesarCompraOnline + confirmarPagoWebhook - Flujo 2 fases con firma HMAC válida e inválida")
+    void procesarCompraOnline_DosFasesYWebhookHmac() throws Exception {
+        tiendaService.setPagoSimuladoHabilitado(false);
+        String secret = "super-secret-webhook-key-32bytes!";
+        tiendaService.setWebhookSecret(secret);
+
+        ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Lucas", 6, 1);
+        CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
+                "1098765432", "Carlos", "Mendoza", "3101234567",
+                "carlos@gmail.com", MetodoPago.NEQUI, List.of(item), null
+        );
+        Menor menorMock = Menor.builder().id(20L).nombreCompleto("Lucas").edad(6).cliente(clienteExistente).build();
+        when(clienteRepository.findByNumeroDocumento("1098765432")).thenReturn(Optional.of(clienteExistente));
+        when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionActiva));
+        when(tarifaTiempoRepository.findById(100L)).thenReturn(Optional.of(tarifaTiempo));
+        when(menorRepository.findByClienteIdAndNombreCompletoIgnoreCase(10L, "Lucas")).thenReturn(Optional.of(menorMock));
+        when(ventaRepository.save(any(Venta.class))).thenAnswer(inv -> {
+            Venta v = inv.getArgument(0);
+            v.setId(501L);
+            return v;
+        });
+        DetalleVenta dvGuardado = DetalleVenta.builder()
+                .id(601L).atraccion(atraccionActiva).menor(menorMock)
+                .tipoTarifa(TipoTarifa.TIEMPO).tarifaTiempoId(100L)
+                .precioUnitario(BigDecimal.valueOf(15000)).cantidad(1)
+                .build();
+        when(detalleVentaRepository.save(any(DetalleVenta.class))).thenReturn(dvGuardado);
+
+        CompraOnlineResponseDTO ordenPendiente = tiendaService.procesarCompraOnline(req);
+        assertTrue(ordenPendiente.tickets().isEmpty());
+        verify(ticketRepository, never()).save(any());
+        verify(ticketRepository, never()).saveAll(any());
+        verifyNoInteractions(emailService);
+
+        String payload = "{\"codigoOrden\":\"" + ordenPendiente.codigoOrden() + "\",\"estado\":\"APROBADO\"}";
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> tiendaService.confirmarPagoWebhook(payload, "firma-invalida"));
+
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] digest = mac.doFinal(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) hex.append(String.format("%02x", b));
+
+        Venta ventaPendiente = Venta.builder()
+                .id(501L).cliente(clienteExistente).codigoOrden(ordenPendiente.codigoOrden())
+                .subtotal(BigDecimal.valueOf(15000)).impuestos(BigDecimal.ZERO).montoTotal(BigDecimal.valueOf(15000))
+                .metodoPago(MetodoPago.NEQUI).estadoVenta(EstadoVenta.PENDIENTE).congelada(false)
+                .detalles(List.of(dvGuardado))
+                .build();
+        when(ventaRepository.findByCodigoOrden(ordenPendiente.codigoOrden())).thenReturn(Optional.of(ventaPendiente));
+        when(ventaRepository.confirmarPagoPendiente(501L)).thenReturn(1);
+        when(ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(501L)).thenReturn(List.of());
+        when(ticketRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        CompraOnlineResponseDTO confirmada = tiendaService.confirmarPagoWebhook(payload, hex.toString());
+        assertEquals(1, confirmada.tickets().size());
+        verify(emailService, times(1)).enviarBoletasCompraOnline(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("procesarCompraOnline - Unifica MINUTO_BASE (tarifaMinuto * duracionBase) y rechaza EVENTOS_CAIDAS")
+    void procesarCompraOnline_MinutoBaseUnificadoYRechazaEventosCaidas() {
+        Atraccion toro = Atraccion.builder()
+                .id(2L).nombre("Toro").tipo(TipoAtraccion.EVENTOS_CAIDAS).estado(EstadoAtraccion.ACTIVO)
+                .edadMinima(5).edadMaxima(15).tarifaMinuto(BigDecimal.valueOf(500)).duracionMinutosBase(5)
+                .build();
+        ItemCompraOnlineDTO itemToro = new ItemCompraOnlineDTO(2L, null, null, "Lucas", 8, 1);
+        CompraOnlineRequestDTO reqToro = new CompraOnlineRequestDTO(
+                "1098765432", "Carlos", "Mendoza", "3101234567",
+                "carlos@gmail.com", MetodoPago.NEQUI, List.of(itemToro), null
+        );
+        when(clienteRepository.findByNumeroDocumento("1098765432")).thenReturn(Optional.of(clienteExistente));
+        when(atraccionRepository.findById(2L)).thenReturn(Optional.of(toro));
+        when(menorRepository.findByClienteIdAndNombreCompletoIgnoreCase(10L, "Lucas"))
+                .thenReturn(Optional.of(Menor.builder().id(20L).nombreCompleto("Lucas").edad(8).cliente(clienteExistente).build()));
+
+        assertThrows(ReglaNegocioException.class, () -> tiendaService.procesarCompraOnline(reqToro));
     }
 }

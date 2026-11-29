@@ -1,16 +1,19 @@
 package com.software.territoriodeninos.security;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Servicio para protección contra ataques de fuerza bruta (RNF7).
  * Bloquea temporalmente el inicio de sesión por 15 minutos tras 5 intentos fallidos consecutivos.
+ * Usa caché Caffeine acotada con evicción O(1) para evitar agotamiento de memoria o CPU O(N²).
  */
 @Service
 public class LoginAttemptService {
@@ -30,40 +33,48 @@ public class LoginAttemptService {
         }
     }
 
-    private final Map<String, AttemptRecord> attemptsCache = new ConcurrentHashMap<>();
+    private final Cache<String, AttemptRecord> caffeineCache = Caffeine.newBuilder()
+            .maximumSize(MAX_CACHE_ENTRIES)
+            .expireAfterAccess(LOCKOUT_MINUTES + 1L, TimeUnit.MINUTES)
+            .build();
+
+    private final Map<String, AttemptRecord> attemptsCache = caffeineCache.asMap();
 
     public void loginSucceeded(String key) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
         attemptsCache.remove(key.toLowerCase().trim());
     }
 
     public void loginFailed(String key) {
-        if (attemptsCache.size() >= MAX_CACHE_ENTRIES) {
-            limpiarRegistrosExpirados();
-            if (attemptsCache.size() >= MAX_CACHE_ENTRIES) {
-                evictOldestUnlockedEntry();
-            }
+        if (key == null || key.isBlank()) {
+            return;
         }
-
         String normalized = key.toLowerCase().trim();
         attemptsCache.compute(normalized, (k, record) -> {
+            Instant now = Instant.now();
             if (record == null) {
                 return new AttemptRecord(1);
             }
-            record.lastAttempt = Instant.now();
-            if (record.lockedUntil != null && Instant.now().isAfter(record.lockedUntil)) {
+            record.lastAttempt = now;
+            if (record.lockedUntil != null && now.isAfter(record.lockedUntil)) {
                 record.attempts = 1;
                 record.lockedUntil = null;
                 return record;
             }
             record.attempts++;
             if (record.attempts >= MAX_ATTEMPTS) {
-                record.lockedUntil = Instant.now().plus(LOCKOUT_MINUTES, ChronoUnit.MINUTES);
+                record.lockedUntil = now.plus(LOCKOUT_MINUTES, ChronoUnit.MINUTES);
             }
             return record;
         });
     }
 
     public boolean isBlocked(String key) {
+        if (key == null || key.isBlank()) {
+            return false;
+        }
         String normalized = key.toLowerCase().trim();
         AttemptRecord record = attemptsCache.get(normalized);
         if (record == null) {
@@ -73,7 +84,7 @@ public class LoginAttemptService {
             if (Instant.now().isBefore(record.lockedUntil)) {
                 return true;
             } else {
-                attemptsCache.remove(normalized);
+                attemptsCache.remove(normalized, record);
                 return false;
             }
         }
@@ -81,22 +92,30 @@ public class LoginAttemptService {
     }
 
     public long getRemainingLockoutMinutes(String key) {
+        if (key == null || key.isBlank()) {
+            return 0;
+        }
         String normalized = key.toLowerCase().trim();
         AttemptRecord record = attemptsCache.get(normalized);
         if (record != null && record.lockedUntil != null) {
             long seconds = ChronoUnit.SECONDS.between(Instant.now(), record.lockedUntil);
+            if (seconds <= 0) {
+                return 0;
+            }
             return Math.max(1, (seconds + 59) / 60);
         }
         return 0;
     }
 
     public void reset(String key) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
         attemptsCache.remove(key.toLowerCase().trim());
     }
 
     /**
-     * Tarea programada para purgar registros expirados e inactivos cada 15 minutos,
-     * previniendo fugas de memoria y ataques de agotamiento de recursos (DoS).
+     * Purga periódica de registros inactivos o con bloqueo vencido y mantenimiento de Caffeine.
      */
     @Scheduled(fixedRate = 900_000)
     public void limpiarRegistrosExpirados() {
@@ -109,17 +128,6 @@ public class LoginAttemptService {
             }
             return record.lastAttempt != null && record.lastAttempt.isBefore(limiteInactividad);
         });
-    }
-
-    private void evictOldestUnlockedEntry() {
-        attemptsCache.entrySet().stream()
-                .filter(e -> e.getValue().lockedUntil == null)
-                .min((a, b) -> {
-                    Instant t1 = a.getValue().lastAttempt != null ? a.getValue().lastAttempt : Instant.MIN;
-                    Instant t2 = b.getValue().lastAttempt != null ? b.getValue().lastAttempt : Instant.MIN;
-                    return t1.compareTo(t2);
-                })
-                .map(Map.Entry::getKey)
-                .ifPresent(attemptsCache::remove);
+        caffeineCache.cleanUp();
     }
 }

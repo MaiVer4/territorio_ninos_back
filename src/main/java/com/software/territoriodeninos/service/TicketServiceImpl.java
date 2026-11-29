@@ -9,6 +9,7 @@ import com.software.territoriodeninos.repository.TicketRepository;
 import com.software.territoriodeninos.util.TipoTarifa;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +27,13 @@ public class TicketServiceImpl implements TicketService {
 
     private final TicketRepository ticketRepository;
     private final TarifaTiempoRepository tarifaTiempoRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TarifaResolucionService tarifaResolucionService;
+
+    private TarifaResolucionService resolverTarifa() {
+        return tarifaResolucionService != null ? tarifaResolucionService : new TarifaResolucionService();
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -47,9 +55,9 @@ public class TicketServiceImpl implements TicketService {
             }
         }
 
-        // Si no se encontró por UUID o el criterio no era UUID, buscamos por cédula de acudiente
+        // Si no se encontró por UUID o el criterio no era UUID, buscamos por cédula de acudiente (acotado a 200 recientes)
         if (tickets.isEmpty()) {
-            tickets = ticketRepository.buscarPorDocumentoAcudiente(criterioLimpio);
+            tickets = ticketRepository.buscarPorDocumentoAcudiente(criterioLimpio, PageRequest.of(0, 200));
         }
 
         if (tickets.isEmpty()) {
@@ -109,7 +117,7 @@ public class TicketServiceImpl implements TicketService {
             if (TipoTarifa.TIEMPO.equals(dv.getTipoTarifa()) && dv.getTarifaTiempoId() != null) {
                 minutosContratados = mapaMinutos.get(dv.getTarifaTiempoId());
             } else if (TipoTarifa.MINUTO_BASE.equals(dv.getTipoTarifa())) {
-                minutosContratados = dv.getCantidad() != null && dv.getCantidad() > 0 ? dv.getCantidad() : 1;
+                minutosContratados = resolverTarifa().resolverDuracionBase(atraccion);
             }
         }
 

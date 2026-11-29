@@ -5,6 +5,8 @@ import com.software.territoriodeninos.entity.ConfiguracionParque;
 import com.software.territoriodeninos.repository.ConfiguracionParqueRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,18 +15,27 @@ import java.math.RoundingMode;
 
 @Slf4j
 @Service
-@Transactional
 @RequiredArgsConstructor
 public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueService {
 
     private final ConfiguracionParqueRepository repository;
+    private OperacionWebSocketPublisher webSocketPublisher;
 
-    @Override
-    public ConfiguracionParqueDTO obtenerConfiguracion() {
-        return mapToDTO(obtenerOCrearConfiguracion());
+    @Autowired(required = false)
+    public void setWebSocketPublisher(OperacionWebSocketPublisher webSocketPublisher) {
+        this.webSocketPublisher = webSocketPublisher;
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public ConfiguracionParqueDTO obtenerConfiguracion() {
+        return repository.findFirstByOrderByIdAsc()
+                .map(this::mapToDTO)
+                .orElseGet(() -> mapToDTO(construirEntidadPorDefecto()));
+    }
+
+    @Override
+    @Transactional
     public ConfiguracionParqueDTO actualizarConfiguracion(ConfiguracionParqueDTO dto) {
         ConfiguracionParque config = obtenerOCrearConfiguracion();
 
@@ -41,7 +52,11 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
         config.setPoliticasSeguridad(dto.getPoliticasSeguridad());
         config.setAnchoPapelMm(dto.getAnchoPapelMm() != null ? dto.getAnchoPapelMm() : 80);
         config.setMensajePie(dto.getMensajePie());
-        config.setPieTicketLegal(dto.getPieTicketLegal() != null ? dto.getPieTicketLegal() : dto.getPoliticasSeguridad());
+        if (dto.getPieTicketLegal() != null && !dto.getPieTicketLegal().isBlank()) {
+            config.setPieTicketLegal(dto.getPieTicketLegal());
+        } else if (config.getPieTicketLegal() == null || config.getPieTicketLegal().isBlank()) {
+            config.setPieTicketLegal(dto.getPoliticasSeguridad());
+        }
         config.setTiempoGraciaGeneralSegundos(dto.getTiempoGraciaGeneralSegundos());
         if (dto.getAplicaImpuesto() != null) {
             config.setAplicaImpuesto(dto.getAplicaImpuesto());
@@ -49,10 +64,45 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
         if (dto.getPorcentajeImpuesto() != null) {
             config.setPorcentajeImpuesto(dto.getPorcentajeImpuesto().setScale(2, RoundingMode.HALF_UP));
         }
+        if (dto.getEslogan() != null && !dto.getEslogan().isBlank()) {
+            config.setEslogan(dto.getEslogan().trim());
+        }
+        if (dto.getHorarioAtencion() != null && !dto.getHorarioAtencion().isBlank()) {
+            config.setHorarioAtencion(dto.getHorarioAtencion().trim());
+        }
+        if (dto.getInstagramHandle() != null) {
+            config.setInstagramHandle(dto.getInstagramHandle().trim());
+        }
+        if (dto.getFacebookHandle() != null) {
+            config.setFacebookHandle(dto.getFacebookHandle().trim());
+        }
+        if (dto.getGoogleMapsUrl() != null && !dto.getGoogleMapsUrl().isBlank()) {
+            config.setGoogleMapsUrl(dto.getGoogleMapsUrl().trim());
+        }
+        if (dto.getPromoMiercolesActiva() != null) {
+            config.setPromoMiercolesActiva(dto.getPromoMiercolesActiva());
+        }
+        if (dto.getPromoMiercolesTitulo() != null && !dto.getPromoMiercolesTitulo().isBlank()) {
+            config.setPromoMiercolesTitulo(dto.getPromoMiercolesTitulo().trim());
+        }
+        if (dto.getPromoMiercolesDetalle() != null && !dto.getPromoMiercolesDetalle().isBlank()) {
+            config.setPromoMiercolesDetalle(dto.getPromoMiercolesDetalle().trim());
+        }
+        if (dto.getPorcentajeAnticipoAlquiler() != null) {
+            config.setPorcentajeAnticipoAlquiler(dto.getPorcentajeAnticipoAlquiler());
+        }
 
         ConfiguracionParque guardada = repository.save(config);
         log.info("Configuración general del parque actualizada");
+        publicarConfiguracionDespuesDeCommit();
         return mapToDTO(guardada);
+    }
+
+    private void publicarConfiguracionDespuesDeCommit() {
+        if (webSocketPublisher == null) {
+            return;
+        }
+        com.software.territoriodeninos.util.TransaccionUtil.ejecutarDespuesDeCommit(webSocketPublisher::publicarConfiguracionActualizada);
     }
 
     private ConfiguracionParque obtenerOCrearConfiguracion() {
@@ -66,8 +116,8 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
                 .nombreComercial("Territorio de Niños")
                 .razonSocial("Territorio de Niños S.A.S.")
                 .nit("901.458.789-2")
-                .direccion("Av. Bolívar # 14N-55")
-                .telefono("+57 310 456 7890")
+                .direccion("Frente al Estadio Centenario")
+                .telefono("+57 318 822 3667")
                 .ciudad("Armenia, Quindío")
                 .politicasSeguridad("Uso obligatorio de medias antideslizantes.\nProhibido el ingreso de alimentos y bebidas.\nEl parque no se hace responsable por objetos olvidados.")
                 .anchoPapelMm(80)
@@ -76,6 +126,15 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
                 .tiempoGraciaGeneralSegundos(60)
                 .aplicaImpuesto(true)
                 .porcentajeImpuesto(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
+                .eslogan("Inflamos tu Diversión")
+                .horarioAtencion("Lunes a Domingo · 2:00 PM a 9:00 PM")
+                .instagramHandle("@_territorio.de.ninos_")
+                .facebookHandle("territorio.de.ninos_")
+                .googleMapsUrl("https://maps.google.com/?q=Estadio+Centenario+Armenia+Quindio")
+                .promoMiercolesActiva(true)
+                .promoMiercolesTitulo("¡Miércoles 2x1 en todas nuestras atracciones!")
+                .promoMiercolesDetalle("Los miércoles te diviertes el doble en atracciones disponibles y disfrutas súper descuentos en todo nuestro Mall de Comidas. Aplica únicamente para consumo en punto físico. Sujeto a condiciones climáticas.")
+                .porcentajeAnticipoAlquiler(50)
                 .build();
     }
 
@@ -83,9 +142,9 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
         ConfiguracionParque defaultConf = construirEntidadPorDefecto();
         try {
             return repository.save(defaultConf);
-        } catch (Exception ex) {
-            log.debug("Retornando configuración por defecto en memoria (contexto de solo lectura): {}", ex.getMessage());
-            return defaultConf;
+        } catch (DataAccessException ex) {
+            log.warn("No se pudo persistir configuración por defecto (se reintenta lectura o se retorna default en memoria): {}", ex.getMessage());
+            return repository.findFirstByOrderByIdAsc().orElse(defaultConf);
         }
     }
 
@@ -108,6 +167,15 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
                 .tiempoGraciaGeneralSegundos(c.getTiempoGraciaGeneralSegundos())
                 .aplicaImpuesto(c.getAplicaImpuesto() != null ? c.getAplicaImpuesto() : true)
                 .porcentajeImpuesto(c.getPorcentajeImpuesto() != null ? c.getPorcentajeImpuesto().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
+                .eslogan(c.getEslogan() != null ? c.getEslogan() : "Inflamos tu Diversión")
+                .horarioAtencion(c.getHorarioAtencion() != null ? c.getHorarioAtencion() : "Lunes a Domingo · 2:00 PM a 9:00 PM")
+                .instagramHandle(c.getInstagramHandle() != null ? c.getInstagramHandle() : "@_territorio.de.ninos_")
+                .facebookHandle(c.getFacebookHandle() != null ? c.getFacebookHandle() : "territorio.de.ninos_")
+                .googleMapsUrl(c.getGoogleMapsUrl() != null ? c.getGoogleMapsUrl() : "https://maps.google.com/?q=Estadio+Centenario+Armenia+Quindio")
+                .promoMiercolesActiva(c.getPromoMiercolesActiva() != null ? c.getPromoMiercolesActiva() : true)
+                .promoMiercolesTitulo(c.getPromoMiercolesTitulo() != null ? c.getPromoMiercolesTitulo() : "¡Miércoles 2x1 en todas nuestras atracciones!")
+                .promoMiercolesDetalle(c.getPromoMiercolesDetalle() != null ? c.getPromoMiercolesDetalle() : "Los miércoles te diviertes el doble en atracciones disponibles y disfrutas súper descuentos en todo nuestro Mall de Comidas. Aplica únicamente para consumo en punto físico. Sujeto a condiciones climáticas.")
+                .porcentajeAnticipoAlquiler(c.getPorcentajeAnticipoAlquiler() != null ? c.getPorcentajeAnticipoAlquiler() : 50)
                 .build();
     }
 }

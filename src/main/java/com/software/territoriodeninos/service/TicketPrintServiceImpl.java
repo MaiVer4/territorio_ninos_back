@@ -39,6 +39,9 @@ public class TicketPrintServiceImpl implements TicketPrintService {
     private final AuditoriaOperacionService auditoriaOperacionService;
     private final AuthenticatedUserProvider authenticatedUserProvider;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TarifaResolucionService tarifaResolucionService;
+
     public TicketPrintServiceImpl(
             TicketRepository ticketRepository,
             ConfiguracionParqueService configuracionParqueService,
@@ -230,6 +233,10 @@ public class TicketPrintServiceImpl implements TicketPrintService {
         return null;
     }
 
+    private TarifaResolucionService resolverTarifa() {
+        return tarifaResolucionService != null ? tarifaResolucionService : new TarifaResolucionService();
+    }
+
     private String resolverTiempoOModalidad(DetalleVenta detalle, Atraccion atraccion) {
         if (detalle == null) {
             return "Estándar";
@@ -250,9 +257,7 @@ public class TicketPrintServiceImpl implements TicketPrintService {
         }
 
         if (TipoTarifa.MINUTO_BASE.equals(tipo)) {
-            return (atraccion != null && atraccion.getDuracionMinutosBase() != null)
-                    ? atraccion.getDuracionMinutosBase() + " min (Base)"
-                    : "Minuto Base";
+            return resolverTarifa().resolverDuracionBase(atraccion) + " min (Base)";
         }
 
         if (TipoTarifa.EVENTO.equals(tipo)) {

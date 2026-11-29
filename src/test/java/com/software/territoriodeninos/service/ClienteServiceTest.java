@@ -322,4 +322,28 @@ class ClienteServiceTest {
         assertTrue(ex.getMessage().contains("No se permite asociar un ID de menor existente al registrar un nuevo acudiente."));
         verify(clienteRepository, never()).save(any(Cliente.class));
     }
+
+    @Test
+    @DisplayName("Prioriza fechaNacimiento sobre edad enviada manualmente en registrarCliente")
+    void testRegistrarCliente_PriorizaFechaNacimientoSobreEdadManual() {
+        MenorDTO menorConFechaAdulto = new MenorDTO(
+                null, "CC999999", "Adulto Disfrazado", java.time.LocalDate.now().minusYears(20), 6
+        );
+        ClienteRequestDTO request = new ClienteRequestDTO(
+                "1098765432", "Carlos", "Gómez", "3001234567", "carlos@example.com",
+                List.of(menorConFechaAdulto)
+        );
+
+        assertThrows(ReglaNegocioException.class, () -> clienteService.registrarCliente(request));
+        verify(clienteRepository, never()).save(any(Cliente.class));
+    }
+
+    @Test
+    @DisplayName("ClienteRequestDTO.fromJson asigna apellido N/A (>=2 chars) cuando nombreCompleto es de una sola palabra")
+    void testClienteRequestDtoFromJson_NombreUnaPalabra() {
+        ClienteRequestDTO dto = ClienteRequestDTO.fromJson("1098765432", null, null, "Carlos", "3001234567", "c@example.com", null);
+        assertEquals("Carlos", dto.nombres());
+        assertEquals("N/A", dto.apellidos());
+        assertTrue(dto.apellidos().length() >= 2);
+    }
 }

@@ -109,7 +109,8 @@ public interface VentaApi {
             content = @Content(mediaType = "application/json"))
     })
     ResponseEntity<VentaResponseDTO> obtenerVenta(
-            @Parameter(description = "ID único de la venta", example = "1") @PathVariable Long id
+            @Parameter(description = "ID único de la venta", example = "1") @PathVariable Long id,
+            @Parameter(hidden = true) Authentication auth
     );
 
     @Operation(

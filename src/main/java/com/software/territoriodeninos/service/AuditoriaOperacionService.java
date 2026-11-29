@@ -2,6 +2,7 @@ package com.software.territoriodeninos.service;
 
 import com.software.territoriodeninos.dto.ResumenIncidentesAuditoriaDTO;
 import com.software.territoriodeninos.dto.TimelineTicketDTO;
+import com.software.territoriodeninos.entity.AuditoriaTicket;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -20,6 +21,12 @@ public interface AuditoriaOperacionService {
             Long usuarioId,
             String dispositivoInfo
     );
+
+    /**
+     * Registra en lote un conjunto de transiciones de tickets en una única operación de persistencia.
+     */
+    default void registrarTransicionesEnLote(List<AuditoriaTicket> registros) {
+    }
 
     /**
      * Consulta la línea temporal de auditoría de tickets por UUID o por documento de identidad del acudiente (HU-38.05).

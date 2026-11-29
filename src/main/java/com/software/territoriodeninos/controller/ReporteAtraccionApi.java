@@ -26,7 +26,9 @@ public interface ReporteAtraccionApi {
     ResponseEntity<List<ReporteAtraccionResponseDTO>> listar(
             @RequestParam(required = false) Long atraccionId,
             @RequestParam(required = false) TipoReporteAtraccion tipoReporte,
-            @RequestParam(required = false) EstadoReporteAtraccion estado
+            @RequestParam(required = false) EstadoReporteAtraccion estado,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     );
 
     @Operation(summary = "Consultar detalle de un reporte de atracción")

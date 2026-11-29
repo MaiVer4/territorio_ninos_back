@@ -58,12 +58,14 @@ public class AuthServiceImpl implements AuthService {
     private final TurnoCajaRepository turnoCajaRepository;
     private final AsignacionOperarioRepository asignacionOperarioRepository;
 
-    @Value("${app.frontend.url:http://localhost:4200}")
+    @Value("${app.frontend.public-url:${app.frontend.url:http://localhost:4200}}")
     private String frontendUrl;
 
     @Override
     public AuthResponseDTO login(LoginRequestDTO loginRequestDTO) {
-        String correo = loginRequestDTO.getCorreo();
+        String correo = loginRequestDTO.getCorreo() != null
+                ? loginRequestDTO.getCorreo().trim().toLowerCase()
+                : "";
         log.info("Intento de login para: {}", correo);
 
         if (loginAttemptService.isBlocked(correo)) {
@@ -80,16 +82,16 @@ public class AuthServiceImpl implements AuthService {
             throw new CredencialesInvalidasException("Correo o contraseña incorrectos");
         }
 
-        if (usuario.getEstado() != EstadoUsuario.ACTIVO) {
-            log.warn("Login fallido: cuenta inactiva - {}", correo);
-            throw new CuentaInactivaException(
-                    "Su cuenta ha sido desactivada. Por favor, comuníquese con el administrador.");
-        }
-
         if (!passwordEncoder.matches(loginRequestDTO.getPassword(), usuario.getPassword())) {
             log.warn("Login fallido: contraseña incorrecta para - {}", correo);
             loginAttemptService.loginFailed(correo);
             throw new CredencialesInvalidasException("Correo o contraseña incorrectos");
+        }
+
+        if (usuario.getEstado() != EstadoUsuario.ACTIVO) {
+            log.warn("Login fallido: cuenta inactiva - {}", correo);
+            throw new CuentaInactivaException(
+                    "Su cuenta ha sido desactivada. Por favor, comuníquese con el administrador.");
         }
 
         if (usuario.getRol() == null || usuario.getRol().getNombre() == null) {
@@ -117,7 +119,17 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void generarTokenRecuperacion(String correo) {
-        Optional<Usuario> usuarioOpt = usuarioRepository.findByCorreoAndEstado(correo, EstadoUsuario.ACTIVO);
+        String correoNormalizado = correo != null ? correo.trim().toLowerCase() : "";
+        String rateKey = "reset:" + correoNormalizado;
+        if (!correoNormalizado.isEmpty() && loginAttemptService.isBlocked(rateKey)) {
+            log.warn("Solicitudes repetidas de recuperación bloqueadas temporalmente para: {}", correoNormalizado);
+            return;
+        }
+        if (!correoNormalizado.isEmpty()) {
+            loginAttemptService.loginFailed(rateKey);
+        }
+
+        Optional<Usuario> usuarioOpt = usuarioRepository.findByCorreoAndEstado(correoNormalizado, EstadoUsuario.ACTIVO);
 
         if (usuarioOpt.isPresent()) {
             Usuario usuario = usuarioOpt.get();
@@ -134,15 +146,24 @@ public class AuthServiceImpl implements AuthService {
             tokenRepository.save(resetToken);
 
             try {
-                String resetUrl = frontendUrl + "/reset-password?token=" + tokenPlano;
+                String baseUrl = resolverBaseUrlFrontend();
+                String resetUrl = baseUrl + "/reset-password?token=" + tokenPlano;
                 emailService.enviarCorreoRecuperacion(usuario.getCorreo(), resetUrl);
-                log.info("Token de recuperación generado para: {}", correo);
+                log.info("Token de recuperación generado para: {}", correoNormalizado);
             } catch (MailException e) {
-                log.warn("No se pudo enviar el correo de recuperación a {}: {}", correo, e.getMessage());
+                log.warn("No se pudo enviar el correo de recuperación a {}: {}", correoNormalizado, e.getMessage());
             }
         } else {
-            log.warn("Solicitud de recuperación para correo inexistente o inactivo: {}", correo);
+            log.warn("Solicitud de recuperación para correo inexistente o inactivo: {}", correoNormalizado);
         }
+    }
+
+    private String resolverBaseUrlFrontend() {
+        if (frontendUrl == null || frontendUrl.isBlank()) {
+            return "http://localhost:4200";
+        }
+        String primera = frontendUrl.split(",")[0].trim();
+        return primera.endsWith("/") ? primera.substring(0, primera.length() - 1) : primera;
     }
 
     @Override

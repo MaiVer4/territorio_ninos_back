@@ -194,4 +194,46 @@ class ExportacionReporteServiceTest {
         // Debe contener el apostrofe de escape antes del string con espacios y fórmula
         assertThat(contenido).contains(";\"'  =cmd|' /C calc'!A0\";");
     }
+
+    @Test
+    @DisplayName("Debe rechazar tipoReporte inválido o rango de fechas inconsistente / excesivo")
+    void testExportar_ValidacionesTipoYRango() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.software.territoriodeninos.exception.ReglaNegocioException.class,
+                () -> exportacionReporteService.exportarCsv("DESCONOCIDO", null, null, null, null)
+        );
+        LocalDateTime hoy = LocalDateTime.now();
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.software.territoriodeninos.exception.ReglaNegocioException.class,
+                () -> exportacionReporteService.exportarPdf("TURNOS", hoy, hoy.minusDays(1), null, null)
+        );
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.software.territoriodeninos.exception.ReglaNegocioException.class,
+                () -> exportacionReporteService.exportarCsv("TURNOS", hoy.minusDays(400), hoy, null, null)
+        );
+    }
+
+    @Test
+    @DisplayName("Debe limpiar caracteres de control ASCII en celdas CSV")
+    void testExportarCsv_LimpiaCaracteresDeControl() {
+        ReporteTurnoDTO turnoControl = ReporteTurnoDTO.builder()
+                .turnoId(3L)
+                .nombreCajero("Juan\u0007\u0000\nPerez")
+                .estadoConciliacion(EstadoConciliacionTurno.CUADRADO)
+                .baseInicial(BigDecimal.ZERO)
+                .ventasEfectivoSistema(BigDecimal.ZERO)
+                .ventasElectronicoSistema(BigDecimal.ZERO)
+                .totalEsperadoEfectivo(BigDecimal.ZERO)
+                .montoFisicoDeclarado(BigDecimal.ZERO)
+                .diferencia(BigDecimal.ZERO)
+                .build();
+        when(conciliacionTurnoService.obtenerReporteTurnos(any(), any(), any())).thenReturn(List.of(turnoControl));
+
+        byte[] csv = exportacionReporteService.exportarCsv("TURNOS", null, null, null, null);
+        String contenido = new String(csv, 3, csv.length - 3, StandardCharsets.UTF_8);
+
+        assertThat(contenido).contains("\"Juan Perez\"");
+        assertThat(contenido).doesNotContain("\u0007");
+        assertThat(contenido).doesNotContain("\u0000");
+    }
 }

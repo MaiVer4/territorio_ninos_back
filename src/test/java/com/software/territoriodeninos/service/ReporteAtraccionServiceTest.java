@@ -8,6 +8,7 @@ import com.software.territoriodeninos.entity.ReporteAtraccion;
 import com.software.territoriodeninos.entity.Rol;
 import com.software.territoriodeninos.entity.Usuario;
 import com.software.territoriodeninos.exception.ConflictoException;
+import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.AtraccionRepository;
 import com.software.territoriodeninos.repository.ReporteAtraccionRepository;
 import com.software.territoriodeninos.security.AuthenticatedUserProvider;
@@ -178,5 +179,31 @@ class ReporteAtraccionServiceTest {
 
         assertThrows(ConflictoException.class, () -> service.actualizarEstado(50L, dto, auth));
         verify(atraccionService, never()).cambiarEstado(anyLong(), anyString());
+    }
+
+    @Test
+    void actualizarEstado_resueltoARetroceso_lanzaReglaNegocioException() {
+        ReporteAtraccion resuelto = ReporteAtraccion.builder()
+                .id(51L)
+                .atraccion(atraccion)
+                .usuarioReporta(coordinador)
+                .tipoReporte(TipoReporteAtraccion.DANO)
+                .severidad(SeveridadReporte.ALTA)
+                .descripcion("Malla rota")
+                .estado(EstadoReporteAtraccion.RESUELTO)
+                .atraccionDesactivada(false)
+                .fechaReporte(LocalDateTime.now().minusHours(2))
+                .fechaResolucion(LocalDateTime.now().minusMinutes(30))
+                .build();
+
+        when(authenticatedUserProvider.resolverUsuario(auth)).thenReturn(Optional.of(coordinador));
+        when(reporteAtraccionRepository.findWithRelationsById(51L)).thenReturn(Optional.of(resuelto));
+
+        ReporteAtraccionEstadoDTO dtoRetroceso = new ReporteAtraccionEstadoDTO(
+                EstadoReporteAtraccion.ABIERTO, "Reapertura inválida", false
+        );
+
+        assertThrows(ReglaNegocioException.class, () -> service.actualizarEstado(51L, dtoRetroceso, auth));
+        verify(reporteAtraccionRepository, never()).save(any());
     }
 }

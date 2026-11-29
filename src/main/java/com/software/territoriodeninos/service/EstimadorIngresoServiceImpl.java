@@ -163,11 +163,12 @@ public class EstimadorIngresoServiceImpl implements EstimadorIngresoService {
         for (int i = sesiones.size(); i < capacidad; i++) {
             slots.add(ahora);
         }
-        // Si hay más sesiones que capacidad, solo los primeros cupos en liberarse cuentan como slots
+        // Si hay más sesiones activas que capacidad (sobreaforo), descartamos las que primero liberan los cupos sobrantes
         if (slots.size() > capacidad) {
             LocalDateTime[] ordenados = slots.stream().sorted().toArray(LocalDateTime[]::new);
+            int exceso = ordenados.length - capacidad;
             slots.clear();
-            for (int i = 0; i < capacidad; i++) {
+            for (int i = exceso; i < ordenados.length; i++) {
                 slots.add(ordenados[i]);
             }
         }

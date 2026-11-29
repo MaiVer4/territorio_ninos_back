@@ -56,7 +56,7 @@ public class DetalleVenta {
     @Column(name = "subtotal", nullable = false, precision = 12, scale = 2, updatable = false)
     private BigDecimal subtotal;
 
-    @OneToMany(mappedBy = "detalleVenta", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "detalleVenta", cascade = {CascadeType.PERSIST, CascadeType.MERGE}, fetch = FetchType.LAZY)
     @Builder.Default
     private java.util.List<Ticket> tickets = new java.util.ArrayList<>();
 
@@ -87,5 +87,12 @@ public class DetalleVenta {
                     "Los detalles de una venta ya procesada y congelada no pueden ser modificados."
             );
         }
+    }
+
+    @PreRemove
+    protected void onRemove() {
+        throw new com.software.territoriodeninos.exception.ReglaNegocioException(
+                "Los detalles de venta son registros contables inmutables y no pueden ser eliminados físicamente."
+        );
     }
 }

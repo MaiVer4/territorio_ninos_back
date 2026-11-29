@@ -5,6 +5,7 @@ import com.software.territoriodeninos.dto.UsuarioRegistroDTO;
 import com.software.territoriodeninos.dto.UsuarioResponseDTO;
 import com.software.territoriodeninos.dto.UsuarioUpdateDTO;
 import com.software.territoriodeninos.service.UsuarioService;
+import com.software.territoriodeninos.util.PaginacionUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -33,9 +34,12 @@ public class UsuarioController implements UsuarioApi {
     @Override
     @GetMapping
     @PreAuthorize("hasRole('ADMINISTRADOR')")
-    public ResponseEntity<List<UsuarioResponseDTO>> obtenerTodos() {
+    public ResponseEntity<List<UsuarioResponseDTO>> obtenerTodos(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
         List<UsuarioResponseDTO> usuarios = usuarioService.obtenerTodos();
-        return ResponseEntity.ok(usuarios);
+        return PaginacionUtil.responderPaginado(usuarios, page, size);
     }
     
     @Override
@@ -83,9 +87,13 @@ public class UsuarioController implements UsuarioApi {
     @Override
     @GetMapping("/rol/{rol}")
     @PreAuthorize("hasRole('ADMINISTRADOR')")
-    public ResponseEntity<List<UsuarioResponseDTO>> obtenerPorRol(@PathVariable String rol) {
+    public ResponseEntity<List<UsuarioResponseDTO>> obtenerPorRol(
+            @PathVariable String rol,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
         List<UsuarioResponseDTO> usuarios = usuarioService.obtenerPorRol(rol);
-        return ResponseEntity.ok(usuarios);
+        return PaginacionUtil.responderPaginado(usuarios, page, size);
     }
 
     @Override

@@ -32,11 +32,19 @@ class JwtUtilTest {
         usuario.setRol(rol);
         
         String token = jwtUtil.generarToken(usuario);
-        
+
         assertNotNull(token);
-        assertTrue(jwtUtil.esValido(token));
+        io.jsonwebtoken.Claims claims = jwtUtil.extraerClaims(token);
+        assertFalse(claims.getExpiration().before(new java.util.Date()));
         assertEquals("test@example.com", jwtUtil.extraerCorreo(token));
-        assertEquals("ADMINISTRADOR", jwtUtil.extraerRol(token));
+        assertEquals("ADMINISTRADOR", claims.get("rol"));
+    }
+
+    @Test
+    void validarConfiguracionAlArranque_deberiaFallarConSecretoDebil() {
+        JwtUtil weakJwtUtil = new JwtUtil();
+        ReflectionTestUtils.setField(weakJwtUtil, "secretKey", "short");
+        assertThrows(IllegalStateException.class, weakJwtUtil::validarConfiguracionAlArranque);
     }
 
     @Test

@@ -18,8 +18,30 @@ public record ReporteGraficosDTO(
         List<EvolucionSemanalDTO> evolucionSemanal,
 
         @Schema(description = "Distribución consolidada de ingresos por método de pago")
-        List<DistribucionMetodoPagoDTO> distribucionMetodosPago
+        List<DistribucionMetodoPagoDTO> distribucionMetodosPago,
+
+        @Schema(description = "Evolución real por semana del mes para vista mensual del Dashboard")
+        List<EvolucionMensualDTO> evolucionMensual
 ) {
+    public ReporteGraficosDTO(
+            List<VentaPorHoraDTO> ventasPorHora,
+            List<EvolucionSemanalDTO> evolucionSemanal,
+            List<DistribucionMetodoPagoDTO> distribucionMetodosPago
+    ) {
+        this(ventasPorHora, evolucionSemanal, distribucionMetodosPago, List.of());
+    }
+
+    @Builder
+    public record EvolucionMensualDTO(
+            @Schema(description = "Etiqueta de la semana del mes (ej: 'Sem 1', 'Sem 2')", example = "Sem 1")
+            String etiquetaSemana,
+
+            @Schema(description = "Ingresos reales acumulados en pesos colombianos (COP)", example = "1250000.00")
+            BigDecimal ingresosCop,
+
+            @Schema(description = "Cantidad real de ventas registradas en la semana", example = "42")
+            Long afluencia
+    ) {}
 
     @Builder
     public record VentaPorHoraDTO(

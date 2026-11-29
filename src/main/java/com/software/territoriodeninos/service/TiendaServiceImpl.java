@@ -1,5 +1,6 @@
 package com.software.territoriodeninos.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.software.territoriodeninos.dto.TarifaEventoResponseDTO;
 import com.software.territoriodeninos.dto.TarifaTiempoResponseDTO;
 import com.software.territoriodeninos.dto.tienda.*;
@@ -9,11 +10,13 @@ import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.*;
 import com.software.territoriodeninos.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -55,6 +58,32 @@ public class TiendaServiceImpl implements TiendaService {
     private final EstimadorIngresoService estimadorIngresoService;
     private final AtraccionService atraccionService;
 
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private UUIDGeneratorService uuidGeneratorService;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private TarifaResolucionService tarifaResolucionService;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private ObjectMapper objectMapper;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private TiendaWebhookHelper tiendaWebhookHelper;
+
+    private final TiendaWebhookHelper webhookHelperFallback = new TiendaWebhookHelper();
+
+    private TiendaWebhookHelper resolverWebhookHelper() {
+        return tiendaWebhookHelper != null ? tiendaWebhookHelper : webhookHelperFallback;
+    }
+
+    @Setter
+    @Value("${app.tienda.pago-simulado-habilitado:false}")
+    private boolean pagoSimuladoHabilitado = true;
+
+    @Setter
+    @Value("${app.tienda.webhook-secret:}")
+    private String webhookSecret = "";
+
     @Override
     @Transactional(readOnly = true)
     public List<CatalogoAtraccionOnlineDTO> obtenerCatalogoPublico() {
@@ -72,13 +101,13 @@ public class TiendaServiceImpl implements TiendaService {
 
         Map<Long, Integer> ocupacionPorAtraccion = new HashMap<>();
         if (sesionJuegoRepository != null && !atraccionIds.isEmpty()) {
-            List<SesionJuego> sesiones = sesionJuegoRepository.findByAtraccionIdInAndEstadoSesionIn(
+            List<Object[]> conteos = sesionJuegoRepository.countActivasPorAtraccionIds(
                     atraccionIds, ESTADOS_SESION_ACTIVAS
             );
-            if (sesiones != null) {
-                for (SesionJuego s : sesiones) {
-                    if (s.getAtraccion() != null && s.getAtraccion().getId() != null) {
-                        ocupacionPorAtraccion.merge(s.getAtraccion().getId(), 1, Integer::sum);
+            if (conteos != null) {
+                for (Object[] row : conteos) {
+                    if (row != null && row.length >= 2 && row[0] instanceof Long id && row[1] instanceof Number cnt) {
+                        ocupacionPorAtraccion.put(id, cnt.intValue());
                     }
                 }
             }
@@ -170,7 +199,7 @@ public class TiendaServiceImpl implements TiendaService {
                     atr.getId(),
                     atr.getNombre(),
                     atr.getDescripcion(),
-                    null,
+                    atr.getImagenUrl(),
                     atr.getTipo(),
                     atr.getEstado(),
                     atr.getCapacidadMaxima(),
@@ -192,9 +221,13 @@ public class TiendaServiceImpl implements TiendaService {
         return resultado;
     }
 
+    private TarifaResolucionService resolverTarifa() {
+        return tarifaResolucionService != null ? tarifaResolucionService : new TarifaResolucionService();
+    }
+
     @Override
     @Transactional
-    public CompraOnlineResponseDTO procesarCompraOnline(CompraOnlineRequestDTO request) {
+    public CompraOnlineResponseDTO procesarCompraOnline(CompraOnlineRequestDTO request, String idempotencyKey) {
         // 1. Protección Honeypot contra bots y spam
         if (request.website() != null && !request.website().isBlank()) {
             log.warn("Honeypot activado en compra online para documento {}", request.documento());
@@ -209,7 +242,19 @@ public class TiendaServiceImpl implements TiendaService {
             throw new ReglaNegocioException("El método de pago '" + request.metodoPago() + "' no está habilitado para compras online.");
         }
 
-        // 2. Localizar o registrar cliente (sin sobrescribir PII de clientes existentes desde canal anónimo)
+        String idempotencyLimpia = null;
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            idempotencyLimpia = idempotencyKey.trim();
+            if (idempotencyLimpia.length() > 100) {
+                throw new ReglaNegocioException("La cabecera Idempotency-Key no puede superar 100 caracteres.");
+            }
+            Optional<Venta> ventaIdempotente = ventaRepository.findByIdempotencyKey(idempotencyLimpia);
+            if (ventaIdempotente.isPresent()) {
+                return construirRespuestaDesdeVentaExistente(ventaIdempotente.get(), null);
+            }
+        }
+
+        // 2. Localizar o registrar cliente (sin exponer PII ni asociar menores si el correo difiere)
         String doc = request.documento().trim();
         String correoSolicitud = request.correo().trim().toLowerCase();
         String nombresRaw = request.nombres().trim();
@@ -228,18 +273,25 @@ public class TiendaServiceImpl implements TiendaService {
         final String nombresFinal = nombresRaw;
         final String apellidosFinal = apellidosRaw;
 
-        Cliente cliente = clienteRepository.findByNumeroDocumento(doc)
-                .orElseGet(() -> {
-                    Cliente nuevo = Cliente.builder()
-                            .numeroDocumento(doc)
-                            .nombres(nombresFinal)
-                            .apellidos(apellidosFinal)
-                            .telefono(request.telefono().trim())
-                            .correo(correoSolicitud)
-                            .fechaRegistro(LocalDateTime.now())
-                            .build();
-                    return clienteRepository.save(nuevo);
-                });
+        Optional<Cliente> clienteOpt = clienteRepository.findByNumeroDocumento(doc);
+        boolean clienteExistia = clienteOpt.isPresent();
+        Cliente cliente = clienteOpt.orElseGet(() -> {
+            Cliente nuevo = Cliente.builder()
+                    .numeroDocumento(doc)
+                    .nombres(nombresFinal)
+                    .apellidos(apellidosFinal)
+                    .telefono(request.telefono().trim())
+                    .correo(correoSolicitud)
+                    .fechaRegistro(LocalDateTime.now())
+                    .build();
+            return clienteRepository.save(nuevo);
+        });
+
+        boolean correoCoincide = !clienteExistia
+                || (cliente.getCorreo() != null && cliente.getCorreo().equalsIgnoreCase(correoSolicitud));
+        String nombreClienteRespuesta = correoCoincide
+                ? (cliente.getNombres() + " " + cliente.getApellidos())
+                : (nombresFinal + " " + apellidosFinal);
 
         // 3. Obtener configuración de impuestos
         ConfiguracionParque config = configuracionParqueRepository.findFirstByOrderByIdAsc().orElse(null);
@@ -247,33 +299,49 @@ public class TiendaServiceImpl implements TiendaService {
                 ? config.getPorcentajeImpuesto()
                 : BigDecimal.ZERO;
 
-        // 4. Procesar y validar cada ítem
-        BigDecimal subtotalAcumulado = BigDecimal.ZERO;
-        String codigoOrden = "ORD-" + (System.currentTimeMillis() % 1000000) + "-" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
+        // 4. Pre-carga en lote y validación de cada ítem
+        Set<Long> atraccionIdsBatch = new LinkedHashSet<>();
+        Set<Long> tarifaTiempoIdsBatch = new LinkedHashSet<>();
+        Set<Long> tarifaEventoIdsBatch = new LinkedHashSet<>();
+        for (ItemCompraOnlineDTO item : request.items()) {
+            if (item.atraccionId() != null) atraccionIdsBatch.add(item.atraccionId());
+            if (item.tarifaTiempoId() != null) tarifaTiempoIdsBatch.add(item.tarifaTiempoId());
+            if (item.tarifaEventoId() != null) tarifaEventoIdsBatch.add(item.tarifaEventoId());
+        }
+        Map<Long, Atraccion> atraccionesBatch = new HashMap<>();
+        atraccionRepository.findAllById(atraccionIdsBatch).forEach(a -> {
+            if (a != null && a.getId() != null) atraccionesBatch.put(a.getId(), a);
+        });
+        Map<Long, TarifaTiempo> tarifasTiempoBatch = new HashMap<>();
+        if (!tarifaTiempoIdsBatch.isEmpty()) {
+            tarifaTiempoRepository.findAllById(tarifaTiempoIdsBatch).forEach(t -> {
+                if (t != null && t.getId() != null) tarifasTiempoBatch.put(t.getId(), t);
+            });
+        }
+        Map<Long, TarifaEvento> tarifasEventoBatch = new HashMap<>();
+        if (!tarifaEventoIdsBatch.isEmpty()) {
+            tarifaEventoRepository.findAllById(tarifaEventoIdsBatch).forEach(t -> {
+                if (t != null && t.getId() != null) tarifasEventoBatch.put(t.getId(), t);
+            });
+        }
 
-        record ItemProcesado(
-                Atraccion atraccion,
-                Menor menor,
-                TipoTarifa tipoTarifa,
-                Long tarifaTiempoId,
-                Long tarifaEventoId,
-                String modalidadTexto,
-                BigDecimal precioUnitario,
-                int cantidad,
-                int duracionMinutos
-        ) {}
+        BigDecimal subtotalAcumulado = BigDecimal.ZERO;
 
         List<ItemProcesado> itemsProcesados = new ArrayList<>();
 
         for (ItemCompraOnlineDTO item : request.items()) {
-            Atraccion atraccion = atraccionRepository.findById(item.atraccionId())
-                    .orElseThrow(() -> new RecursoNoEncontradoException("Atracción con ID " + item.atraccionId() + " no encontrada"));
+            Atraccion atraccion = atraccionesBatch.containsKey(item.atraccionId())
+                    ? atraccionesBatch.get(item.atraccionId())
+                    : atraccionRepository.findById(item.atraccionId())
+                            .orElseThrow(() -> new RecursoNoEncontradoException("Atracción con ID " + item.atraccionId() + " no encontrada"));
 
             if (atraccion.getEstado() != EstadoAtraccion.ACTIVO) {
                 throw new ReglaNegocioException("La atracción '" + atraccion.getNombre() + "' no se encuentra disponible para venta.");
             }
 
-            // Validar restricción de edad del menor
+            if (item.menorEdad() == null || item.menorEdad() < 1 || item.menorEdad() > 17) {
+                throw new ReglaNegocioException("La edad del niño debe estar entre 1 y 17 años.");
+            }
             if (atraccion.getEdadMinima() != null && item.menorEdad() < atraccion.getEdadMinima()) {
                 throw new ReglaNegocioException("El niño '" + item.menorNombre() + "' (" + item.menorEdad() +
                         " años) no cumple con la edad mínima (" + atraccion.getEdadMinima() + " años) para '" + atraccion.getNombre() + "'.");
@@ -283,33 +351,36 @@ public class TiendaServiceImpl implements TiendaService {
                         " años) supera la edad máxima permitida (" + atraccion.getEdadMaxima() + " años) para '" + atraccion.getNombre() + "'.");
             }
 
-            // Buscar o crear el Menor vinculado al Cliente
             String nombreMenor = item.menorNombre().trim();
-            Menor menor = menorRepository.findByClienteIdAndNombreCompletoIgnoreCase(cliente.getId(), nombreMenor)
-                    .orElseGet(() -> {
-                        Menor m = Menor.builder()
-                                .cliente(cliente)
-                                .nombreCompleto(nombreMenor)
-                                .edad(item.menorEdad())
-                                .fechaRegistro(LocalDateTime.now())
-                                .build();
-                        return menorRepository.save(m);
-                    });
-
-            BigDecimal precioUnitario;
-            String modalidadTexto;
-            TipoTarifa tipoTarifa;
-            int duracionBase = (atraccion.getDuracionMinutosBase() != null && atraccion.getDuracionMinutosBase() > 0)
-                    ? atraccion.getDuracionMinutosBase() : 15;
-            int duracionItem = duracionBase;
+            Menor menor = null;
+            if (correoCoincide) {
+                menor = menorRepository.findByClienteIdAndNombreCompletoIgnoreCase(cliente.getId(), nombreMenor)
+                        .orElseGet(() -> {
+                            Menor m = Menor.builder()
+                                    .cliente(cliente)
+                                    .nombreCompleto(nombreMenor)
+                                    .edad(item.menorEdad())
+                                    .fechaRegistro(LocalDateTime.now())
+                                    .build();
+                            return menorRepository.save(m);
+                        });
+            }
 
             if (item.tarifaTiempoId() != null && item.tarifaEventoId() != null) {
                 throw new ReglaNegocioException("Cada ítem debe especificar únicamente una tarifa de tiempo o de evento.");
             }
 
+            BigDecimal precioUnitario;
+            String modalidadTexto;
+            TipoTarifa tipoTarifa;
+            int duracionBase = resolverTarifa().resolverDuracionBase(atraccion);
+            int duracionItem = duracionBase;
+
             if (item.tarifaTiempoId() != null) {
-                TarifaTiempo tt = tarifaTiempoRepository.findById(item.tarifaTiempoId())
-                        .orElseThrow(() -> new RecursoNoEncontradoException("Tarifa de tiempo con ID " + item.tarifaTiempoId() + " no encontrada"));
+                TarifaTiempo tt = tarifasTiempoBatch.containsKey(item.tarifaTiempoId())
+                        ? tarifasTiempoBatch.get(item.tarifaTiempoId())
+                        : tarifaTiempoRepository.findById(item.tarifaTiempoId())
+                                .orElseThrow(() -> new RecursoNoEncontradoException("Tarifa de tiempo con ID " + item.tarifaTiempoId() + " no encontrada"));
                 if (!Boolean.TRUE.equals(tt.getActivo())
                         || tt.getAtraccion() == null
                         || !atraccion.getId().equals(tt.getAtraccion().getId())) {
@@ -322,8 +393,10 @@ public class TiendaServiceImpl implements TiendaService {
                     duracionItem = tt.getDuracionMinutos();
                 }
             } else if (item.tarifaEventoId() != null) {
-                TarifaEvento te = tarifaEventoRepository.findById(item.tarifaEventoId())
-                        .orElseThrow(() -> new RecursoNoEncontradoException("Tarifa de evento con ID " + item.tarifaEventoId() + " no encontrada"));
+                TarifaEvento te = tarifasEventoBatch.containsKey(item.tarifaEventoId())
+                        ? tarifasEventoBatch.get(item.tarifaEventoId())
+                        : tarifaEventoRepository.findById(item.tarifaEventoId())
+                                .orElseThrow(() -> new RecursoNoEncontradoException("Tarifa de evento con ID " + item.tarifaEventoId() + " no encontrada"));
                 if (!Boolean.TRUE.equals(te.getActivo())
                         || te.getAtraccion() == null
                         || !atraccion.getId().equals(te.getAtraccion().getId())) {
@@ -333,9 +406,7 @@ public class TiendaServiceImpl implements TiendaService {
                 modalidadTexto = te.getIntentos() + " caídas";
                 tipoTarifa = TipoTarifa.EVENTO;
             } else {
-                precioUnitario = (atraccion.getTarifaMinuto() != null)
-                        ? atraccion.getTarifaMinuto().multiply(BigDecimal.valueOf(duracionBase))
-                        : BigDecimal.valueOf(10000);
+                precioUnitario = resolverTarifa().calcularPrecioMinutoBase(atraccion);
                 modalidadTexto = duracionBase + " min (Base)";
                 tipoTarifa = TipoTarifa.MINUTO_BASE;
             }
@@ -346,6 +417,8 @@ public class TiendaServiceImpl implements TiendaService {
             itemsProcesados.add(new ItemProcesado(
                     atraccion,
                     menor,
+                    nombreMenor,
+                    item.menorEdad(),
                     tipoTarifa,
                     item.tarifaTiempoId(),
                     item.tarifaEventoId(),
@@ -356,31 +429,225 @@ public class TiendaServiceImpl implements TiendaService {
             ));
         }
 
-        BigDecimal impuestos = subtotalAcumulado.multiply(porcentajeImpuesto).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-        BigDecimal total = subtotalAcumulado.add(impuestos).setScale(2, RoundingMode.HALF_UP);
+        // Política fiscal unificada: IVA incluido en el precio publicado del catálogo
+        VentaCalculoServiceImpl.DesgloseFiscal desglose =
+                VentaCalculoServiceImpl.calcularDesgloseIvaIncluido(subtotalAcumulado, porcentajeImpuesto);
+        BigDecimal baseGravable = desglose.baseGravable();
+        BigDecimal impuestos = desglose.impuestos();
+        BigDecimal total = desglose.totalNeto();
+
+        EstadoVenta estadoInicial = pagoSimuladoHabilitado ? EstadoVenta.PAGADO : EstadoVenta.PENDIENTE;
+        boolean congelarVenta = pagoSimuladoHabilitado;
 
         // 5. Persistir la Venta Online
+        String codigoOrden = generarCodigoOrdenUnico();
         Venta venta = Venta.builder()
                 .cliente(cliente)
-                .turnoCaja(null) // Ventas online no pertenecen a un turno físico de caja
+                .turnoCaja(null)
                 .canalVenta(CanalVenta.ONLINE)
                 .codigoOrden(codigoOrden)
-                .subtotal(subtotalAcumulado)
+                .idempotencyKey(idempotencyLimpia)
+                .subtotal(baseGravable)
                 .descuento(BigDecimal.ZERO)
                 .impuestos(impuestos)
                 .montoTotal(total)
                 .montoRecibido(total)
                 .cambio(BigDecimal.ZERO)
                 .metodoPago(request.metodoPago())
-                .estadoVenta(EstadoVenta.PAGADO)
+                .estadoVenta(estadoInicial)
                 .fechaVenta(LocalDateTime.now())
-                .congelada(true)
-                .observaciones("Compra Web Online - Acudiente: " + cliente.getNombres() + " " + cliente.getApellidos())
+                .congelada(congelarVenta)
+                .observaciones("Compra Web Online - Acudiente: " + nombreClienteRespuesta)
                 .build();
 
         Venta ventaGuardada = ventaRepository.save(venta);
 
-        // 5.1 Estimar horas de ingreso escalonadas en cola FIFO por atracción
+        // 6. Persistir Detalles
+        List<DetalleVenta> detallesGuardados = new ArrayList<>();
+        for (ItemProcesado item : itemsProcesados) {
+            BigDecimal subtotalDetalle = item.precioUnitario().multiply(BigDecimal.valueOf(item.cantidad())).setScale(2, RoundingMode.HALF_UP);
+
+            DetalleVenta detalle = DetalleVenta.builder()
+                    .venta(ventaGuardada)
+                    .atraccion(item.atraccion())
+                    .menor(item.menor())
+                    .tipoTarifa(item.tipoTarifa())
+                    .tarifaTiempoId(item.tarifaTiempoId())
+                    .tarifaEventoId(item.tarifaEventoId())
+                    .cantidad(item.cantidad())
+                    .precioUnitario(item.precioUnitario())
+                    .subtotal(subtotalDetalle)
+                    .build();
+
+            detallesGuardados.add(detalleVentaRepository.save(detalle));
+        }
+
+        if (!pagoSimuladoHabilitado) {
+            return new CompraOnlineResponseDTO(
+                    ventaGuardada.getId(),
+                    codigoOrden,
+                    cliente.getNumeroDocumento(),
+                    nombreClienteRespuesta,
+                    correoSolicitud,
+                    baseGravable,
+                    impuestos,
+                    total,
+                    request.metodoPago(),
+                    ventaGuardada.getFechaVenta(),
+                    List.of()
+            );
+        }
+
+        List<TicketOnlineDTO> ticketsEmitidos = emitirTicketsYNotificar(
+                ventaGuardada,
+                detallesGuardados,
+                itemsProcesados,
+                nombreClienteRespuesta,
+                correoSolicitud,
+                "EMISION_ONLINE: Orden #" + codigoOrden
+        );
+
+        return new CompraOnlineResponseDTO(
+                ventaGuardada.getId(),
+                codigoOrden,
+                cliente.getNumeroDocumento(),
+                nombreClienteRespuesta,
+                correoSolicitud,
+                baseGravable,
+                impuestos,
+                total,
+                request.metodoPago(),
+                ventaGuardada.getFechaVenta(),
+                ticketsEmitidos
+        );
+    }
+
+    @Override
+    @Transactional
+    public CompraOnlineResponseDTO confirmarPagoWebhook(String rawPayload, String signatureHeader) {
+        validarFirmaWebhook(rawPayload, signatureHeader);
+
+        WebhookPagoTiendaRequestDTO dto;
+        try {
+            ObjectMapper mapper = objectMapper != null ? objectMapper : new ObjectMapper();
+            dto = mapper.readValue(rawPayload, WebhookPagoTiendaRequestDTO.class);
+        } catch (Exception ex) {
+            throw new ReglaNegocioException("Payload de webhook de pago inválido.");
+        }
+
+        if (dto == null || dto.codigoOrden() == null || dto.codigoOrden().isBlank()
+                || dto.estado() == null || dto.estado().isBlank()) {
+            throw new ReglaNegocioException("El código de orden y estado de pago son obligatorios.");
+        }
+
+        String estadoUpper = dto.estado().trim().toUpperCase();
+        if (!"APROBADO".equals(estadoUpper) && !"PAGADO".equals(estadoUpper)) {
+            throw new ReglaNegocioException("El estado del pago webhook no es aprobado: " + dto.estado());
+        }
+
+        String codigoOrden = dto.codigoOrden().trim();
+        Venta venta = ventaRepository.findByCodigoOrden(codigoOrden)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Orden no encontrada: " + codigoOrden));
+
+        int filas = ventaRepository.confirmarPagoPendiente(venta.getId());
+        if (filas == 0) {
+            Venta actual = ventaRepository.findByCodigoOrden(codigoOrden).orElse(venta);
+            if (EstadoVenta.PAGADO.equals(actual.getEstadoVenta())) {
+                return construirRespuestaDesdeVentaExistente(actual, null);
+            }
+            throw new ReglaNegocioException("La orden " + codigoOrden + " no puede confirmarse en estado " + actual.getEstadoVenta());
+        }
+
+        List<Ticket> existentes = ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(venta.getId());
+        if (existentes != null && !existentes.isEmpty()) {
+            return construirRespuestaDesdeVentaExistente(venta, existentes);
+        }
+
+        List<DetalleVenta> detalles = venta.getDetalles() != null && !venta.getDetalles().isEmpty()
+                ? venta.getDetalles()
+                : detalleVentaRepository.findByVentaId(venta.getId());
+
+        Map<Long, Integer> duracionesPorTarifa = new HashMap<>();
+        Set<Long> tarifaIdsWebhook = new HashSet<>();
+        for (DetalleVenta dv : detalles) {
+            if (dv.getTarifaTiempoId() != null) tarifaIdsWebhook.add(dv.getTarifaTiempoId());
+        }
+        if (!tarifaIdsWebhook.isEmpty() && tarifaTiempoRepository != null) {
+            tarifaTiempoRepository.findAllById(tarifaIdsWebhook).forEach(tt -> {
+                if (tt.getId() != null && tt.getDuracionMinutos() != null) {
+                    duracionesPorTarifa.put(tt.getId(), tt.getDuracionMinutos());
+                }
+            });
+        }
+        List<ItemProcesado> itemsProcesados = new ArrayList<>();
+        for (DetalleVenta dv : detalles) {
+            int durBase = resolverTarifa().resolverDuracionBase(dv.getAtraccion());
+            int durItem = durBase;
+            if (dv.getTarifaTiempoId() != null) {
+                if (duracionesPorTarifa.containsKey(dv.getTarifaTiempoId())) {
+                    durItem = duracionesPorTarifa.get(dv.getTarifaTiempoId());
+                } else if (tarifaTiempoRepository != null) {
+                    Optional<TarifaTiempo> ttOpt = tarifaTiempoRepository.findById(dv.getTarifaTiempoId());
+                    if (ttOpt.isPresent() && ttOpt.get().getDuracionMinutos() != null) {
+                        durItem = ttOpt.get().getDuracionMinutos();
+                        duracionesPorTarifa.put(dv.getTarifaTiempoId(), durItem);
+                    }
+                }
+            }
+            String modTexto = resolverTarifa().resolverModalidadTexto(dv, dv.getAtraccion(), duracionesPorTarifa, Map.of());
+            String nombreMenor = dv.getMenor() != null ? dv.getMenor().getNombreCompleto() : "Invitado";
+            Integer edadMenor = dv.getMenor() != null ? dv.getMenor().getEdad() : null;
+            itemsProcesados.add(new ItemProcesado(
+                    dv.getAtraccion(),
+                    dv.getMenor(),
+                    nombreMenor,
+                    edadMenor,
+                    dv.getTipoTarifa(),
+                    dv.getTarifaTiempoId(),
+                    dv.getTarifaEventoId(),
+                    modTexto,
+                    dv.getPrecioUnitario(),
+                    dv.getCantidad() != null ? dv.getCantidad() : 1,
+                    durItem
+            ));
+        }
+
+        Cliente cliente = venta.getCliente();
+        String nombreCliente = cliente != null ? cliente.getNombres() + " " + cliente.getApellidos() : "Cliente Online";
+        String correo = cliente != null && cliente.getCorreo() != null ? cliente.getCorreo() : "";
+
+        List<TicketOnlineDTO> ticketsEmitidos = emitirTicketsYNotificar(
+                venta,
+                detalles,
+                itemsProcesados,
+                nombreCliente,
+                correo,
+                "CONFIRMACION_WEBHOOK: Orden #" + codigoOrden
+        );
+
+        return new CompraOnlineResponseDTO(
+                venta.getId(),
+                venta.getCodigoOrden(),
+                cliente != null ? cliente.getNumeroDocumento() : "",
+                nombreCliente,
+                correo,
+                venta.getSubtotal(),
+                venta.getImpuestos(),
+                venta.getMontoTotal(),
+                venta.getMetodoPago(),
+                venta.getFechaVenta(),
+                ticketsEmitidos
+        );
+    }
+
+    private List<TicketOnlineDTO> emitirTicketsYNotificar(
+            Venta venta,
+            List<DetalleVenta> detalles,
+            List<ItemProcesado> itemsProcesados,
+            String nombreClienteCompleto,
+            String correoDestino,
+            String motivoAuditoria
+    ) {
         Map<Long, List<Integer>> duracionesPorAtraccion = new LinkedHashMap<>();
         Map<Long, Atraccion> atraccionesPorId = new HashMap<>();
         for (ItemProcesado ip : itemsProcesados) {
@@ -402,29 +669,23 @@ public class TiendaServiceImpl implements TiendaService {
             horasPorAtraccion.put(entry.getKey(), horas.iterator());
         }
 
-        // 6. Persistir Detalles y Tickets digitales
-        List<TicketOnlineDTO> ticketsEmitidos = new ArrayList<>();
+        List<Ticket> ticketsPorGuardar = new ArrayList<>();
+        List<AuditoriaTicket> auditoriasPorGuardar = new ArrayList<>();
+        List<ItemProcesado> itemPorTicket = new ArrayList<>();
+        List<String> ingresoTextoPorTicket = new ArrayList<>();
+        List<LocalDateTime> horaEstimadaPorTicket = new ArrayList<>();
 
-        for (ItemProcesado item : itemsProcesados) {
-            BigDecimal subtotalDetalle = item.precioUnitario().multiply(BigDecimal.valueOf(item.cantidad())).setScale(2, RoundingMode.HALF_UP);
-
-            DetalleVenta detalle = DetalleVenta.builder()
-                    .venta(ventaGuardada)
-                    .atraccion(item.atraccion())
-                    .menor(item.menor())
-                    .tipoTarifa(item.tipoTarifa())
-                    .tarifaTiempoId(item.tarifaTiempoId())
-                    .tarifaEventoId(item.tarifaEventoId())
-                    .cantidad(item.cantidad())
-                    .precioUnitario(item.precioUnitario())
-                    .subtotal(subtotalDetalle)
-                    .build();
-
-            DetalleVenta detalleGuardado = detalleVentaRepository.save(detalle);
+        for (int idx = 0; idx < itemsProcesados.size(); idx++) {
+            ItemProcesado item = itemsProcesados.get(idx);
+            DetalleVenta detalleGuardado = detalles.get(idx);
             Iterator<LocalDateTime> itHoras = horasPorAtraccion.get(item.atraccion().getId());
 
+            List<UUID> uuids = uuidGeneratorService != null
+                    ? uuidGeneratorService.generarUuidsUnicos(item.cantidad())
+                    : generarUuidsFallback(item.cantidad());
+
             for (int i = 0; i < item.cantidad(); i++) {
-                UUID uuidCodigo = UUID.randomUUID();
+                UUID uuidCodigo = uuids.get(i);
                 LocalDateTime now = LocalDateTime.now();
                 LocalDateTime horaEstimada = (itHoras != null && itHoras.hasNext()) ? itHoras.next() : null;
                 String ingresoTexto = IngresoTextoFormatter.texto(horaEstimada, item.atraccion().getTipo());
@@ -437,76 +698,151 @@ public class TiendaServiceImpl implements TiendaService {
                         .fechaEmision(now)
                         .horaIngresoEstimada(horaEstimada)
                         .build();
+                ticketsPorGuardar.add(ticket);
+                itemPorTicket.add(item);
+                horaEstimadaPorTicket.add(horaEstimada);
+                ingresoTextoPorTicket.add(ingresoTexto);
 
-                Ticket ticketGuardado = ticketRepository.save(ticket);
-
-                // Auditoría de emisión
-                AuditoriaTicket audit = AuditoriaTicket.builder()
+                auditoriasPorGuardar.add(AuditoriaTicket.builder()
                         .ticketUuid(uuidCodigo)
                         .estadoOrigen(null)
                         .estadoDestino("PAGADO")
-                        .motivo("EMISION_ONLINE: Orden #" + codigoOrden)
+                        .motivo(motivoAuditoria)
                         .fechaEvento(now)
                         .dispositivoInfo("PORTAL_WEB_PUBLICO")
-                        .build();
-                auditoriaTicketRepository.save(audit);
-
-                ticketsEmitidos.add(new TicketOnlineDTO(
-                        ticketGuardado.getUuidCodigo(),
-                        item.atraccion().getId(),
-                        item.atraccion().getNombre(),
-                        item.menor().getNombreCompleto(),
-                        item.menor().getEdad(),
-                        item.tipoTarifa().name(),
-                        item.modalidadTexto(),
-                        item.precioUnitario(),
-                        ticketGuardado.getEstadoTicket(),
-                        ticketGuardado.getFechaEmision(),
-                        ticketGuardado.getUuidCodigo().toString(),
-                        horaEstimada,
-                        ingresoTexto
-                ));
+                        .build());
             }
         }
 
-        // 7. Invalidar caché y enviar correo únicamente tras confirmar la transacción en BD
-        final String nombreClienteCompleto = cliente.getNombres() + " " + cliente.getApellidos();
-        final BigDecimal subtotalFinal = subtotalAcumulado;
-        final BigDecimal impuestosFinal = impuestos;
-        final BigDecimal totalFinal = total;
-        final MetodoPago metodoPagoFinal = request.metodoPago();
+        List<Ticket> ticketsGuardados = ticketRepository.saveAll(ticketsPorGuardar);
+        auditoriaTicketRepository.saveAll(auditoriasPorGuardar);
+
+        List<TicketOnlineDTO> ticketsEmitidos = new ArrayList<>(ticketsGuardados.size());
+        for (int tIdx = 0; tIdx < ticketsGuardados.size(); tIdx++) {
+            Ticket ticketGuardado = ticketsGuardados.get(tIdx);
+            ItemProcesado item = itemPorTicket.get(tIdx);
+            LocalDateTime horaEstimada = horaEstimadaPorTicket.get(tIdx);
+            String ingresoTexto = ingresoTextoPorTicket.get(tIdx);
+            ticketsEmitidos.add(new TicketOnlineDTO(
+                    ticketGuardado.getUuidCodigo(),
+                    item.atraccion().getId(),
+                    item.atraccion().getNombre(),
+                    item.menorNombre(),
+                    item.menorEdad(),
+                    item.tipoTarifa().name(),
+                    item.modalidadTexto(),
+                    item.precioUnitario(),
+                    ticketGuardado.getEstadoTicket(),
+                    ticketGuardado.getFechaEmision(),
+                    ticketGuardado.getUuidCodigo().toString(),
+                    horaEstimada,
+                    ingresoTexto
+            ));
+        }
+
+        final BigDecimal subtotalFinal = venta.getSubtotal();
+        final BigDecimal impuestosFinal = venta.getImpuestos();
+        final BigDecimal totalFinal = venta.getMontoTotal();
+        final MetodoPago metodoPagoFinal = venta.getMetodoPago();
+        final String codigoOrden = venta.getCodigoOrden();
         final List<TicketOnlineDTO> ticketsFinal = List.copyOf(ticketsEmitidos);
 
         ejecutarDespuesDeCommit(() -> {
             if (atraccionService != null) {
                 atraccionService.invalidarCacheCatalogo();
             }
-            emailService.enviarBoletasCompraOnline(
-                    correoSolicitud,
-                    nombreClienteCompleto,
-                    codigoOrden,
-                    subtotalFinal,
-                    impuestosFinal,
-                    totalFinal,
-                    metodoPagoFinal,
-                    ticketsFinal
-            );
+            if (correoDestino != null && !correoDestino.isBlank()) {
+                emailService.enviarBoletasCompraOnline(
+                        correoDestino,
+                        nombreClienteCompleto,
+                        codigoOrden,
+                        subtotalFinal,
+                        impuestosFinal,
+                        totalFinal,
+                        metodoPagoFinal,
+                        ticketsFinal
+                );
+            }
         });
 
+        return ticketsEmitidos;
+    }
+
+    private CompraOnlineResponseDTO construirRespuestaDesdeVentaExistente(Venta venta, List<Ticket> ticketsPreCargados) {
+        List<Ticket> tickets = ticketsPreCargados != null
+                ? ticketsPreCargados
+                : ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(venta.getId());
+        List<TicketOnlineDTO> ticketDTOs = tickets == null ? List.of() : tickets.stream()
+                .map(t -> {
+                    DetalleVenta dv = t.getDetalleVenta();
+                    Atraccion a = dv != null ? dv.getAtraccion() : null;
+                    Menor m = t.getMenor();
+                    String tipoTarifaStr = dv != null && dv.getTipoTarifa() != null ? dv.getTipoTarifa().name() : "TIEMPO";
+                    String modTexto = resolverTarifa().resolverModalidadTexto(dv, a, Map.of(), Map.of());
+                    return new TicketOnlineDTO(
+                            t.getUuidCodigo(),
+                            a != null ? a.getId() : null,
+                            a != null ? a.getNombre() : "Atracción",
+                            m != null ? m.getNombreCompleto() : "Invitado",
+                            m != null ? m.getEdad() : null,
+                            tipoTarifaStr,
+                            modTexto,
+                            dv != null ? dv.getPrecioUnitario() : BigDecimal.ZERO,
+                            t.getEstadoTicket(),
+                            t.getFechaEmision(),
+                            t.getUuidCodigo().toString(),
+                            t.getHoraIngresoEstimada(),
+                            IngresoTextoFormatter.texto(t.getHoraIngresoEstimada(), a != null ? a.getTipo() : null)
+                    );
+                })
+                .toList();
+
+        Cliente cliente = venta.getCliente();
+        String nombreCliente = cliente != null ? cliente.getNombres() + " " + cliente.getApellidos() : "Cliente Online";
         return new CompraOnlineResponseDTO(
-                ventaGuardada.getId(),
-                codigoOrden,
-                cliente.getNumeroDocumento(),
-                nombreClienteCompleto,
-                correoSolicitud,
-                subtotalAcumulado,
-                impuestos,
-                total,
-                request.metodoPago(),
-                ventaGuardada.getFechaVenta(),
-                ticketsEmitidos
+                venta.getId(),
+                venta.getCodigoOrden(),
+                cliente != null ? cliente.getNumeroDocumento() : "",
+                nombreCliente,
+                cliente != null ? cliente.getCorreo() : "",
+                venta.getSubtotal(),
+                venta.getImpuestos(),
+                venta.getMontoTotal(),
+                venta.getMetodoPago(),
+                venta.getFechaVenta(),
+                ticketDTOs
         );
     }
+
+    private List<UUID> generarUuidsFallback(int cantidad) {
+        List<UUID> uuids = new ArrayList<>(cantidad);
+        for (int i = 0; i < cantidad; i++) {
+            uuids.add(UUID.randomUUID());
+        }
+        return uuids;
+    }
+
+    private String generarCodigoOrdenUnico() {
+        return resolverWebhookHelper().generarCodigoOrdenUnico(ventaRepository::existsByCodigoOrden);
+    }
+
+    private void validarFirmaWebhook(String rawPayload, String signatureHeader) {
+        resolverWebhookHelper().validarFirmaWebhook(rawPayload, signatureHeader, webhookSecret);
+    }
+
+    private record ItemProcesado(
+            Atraccion atraccion,
+            Menor menor,
+            String menorNombre,
+            Integer menorEdad,
+            TipoTarifa tipoTarifa,
+            Long tarifaTiempoId,
+            Long tarifaEventoId,
+            String modalidadTexto,
+            BigDecimal precioUnitario,
+            int cantidad,
+            int duracionMinutos
+    ) {}
 
     @Override
     @Transactional(readOnly = true)
@@ -605,44 +941,10 @@ public class TiendaServiceImpl implements TiendaService {
             Map<Long, Integer> duracionesPorTarifa,
             Map<Long, Integer> intentosPorTarifa
     ) {
-        if (dv == null || dv.getTipoTarifa() == null) {
-            return "TICKET";
-        }
-        if (dv.getTarifaTiempoId() != null && duracionesPorTarifa.containsKey(dv.getTarifaTiempoId())) {
-            return duracionesPorTarifa.get(dv.getTarifaTiempoId()) + " min";
-        }
-        if (dv.getTarifaEventoId() != null && intentosPorTarifa.containsKey(dv.getTarifaEventoId())) {
-            return intentosPorTarifa.get(dv.getTarifaEventoId()) + " caídas";
-        }
-        if (dv.getTipoTarifa() == TipoTarifa.MINUTO_BASE) {
-            int base = (atr != null && atr.getDuracionMinutosBase() != null && atr.getDuracionMinutosBase() > 0)
-                    ? atr.getDuracionMinutosBase() : 15;
-            return base + " min (Base)";
-        }
-        if (dv.getTipoTarifa() == TipoTarifa.TIEMPO) {
-            int base = (atr != null && atr.getDuracionMinutosBase() != null && atr.getDuracionMinutosBase() > 0)
-                    ? atr.getDuracionMinutosBase() : 15;
-            return base + " min";
-        }
-        if (dv.getTipoTarifa() == TipoTarifa.EVENTO) {
-            int caidas = (atr != null && atr.getCaidasLimite() != null && atr.getCaidasLimite() > 0)
-                    ? atr.getCaidasLimite() : 3;
-            return caidas + " caídas";
-        }
-        return dv.getTipoTarifa().name();
+        return resolverTarifa().resolverModalidadTexto(dv, atr, duracionesPorTarifa, intentosPorTarifa);
     }
 
     private void ejecutarDespuesDeCommit(Runnable accion) {
-        if (TransactionSynchronizationManager.isActualTransactionActive()
-                && TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    accion.run();
-                }
-            });
-        } else {
-            accion.run();
-        }
+        com.software.territoriodeninos.util.TransaccionUtil.ejecutarDespuesDeCommit(accion);
     }
 }

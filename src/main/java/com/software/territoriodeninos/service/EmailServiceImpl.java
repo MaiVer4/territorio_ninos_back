@@ -1,5 +1,7 @@
 package com.software.territoriodeninos.service;
 
+import com.software.territoriodeninos.dto.tienda.ReservaAlquilerItemDTO;
+import com.software.territoriodeninos.dto.tienda.ReservaAlquilerResponseDTO;
 import com.software.territoriodeninos.dto.tienda.TicketOnlineDTO;
 import com.software.territoriodeninos.util.IngresoTextoFormatter;
 import com.software.territoriodeninos.util.MetodoPago;
@@ -34,18 +36,19 @@ public class EmailServiceImpl implements EmailService {
 
     @Override
     public void enviarCorreoRecuperacion(String destinatario, String enlaceRecuperacion) {
+        String destinatarioSeguro = sanitizarCabecera(destinatario);
         try {
             SimpleMailMessage mensaje = new SimpleMailMessage();
-            mensaje.setTo(destinatario);
+            mensaje.setTo(destinatarioSeguro);
             mensaje.setSubject("Recuperación de Contraseña - Territorio de Niños");
             mensaje.setText("Hola,\n\nHas solicitado restablecer tu contraseña. " +
                     "Haz clic en el siguiente enlace para continuar (válido por 15 minutos):\n\n" +
                     enlaceRecuperacion + "\n\nSi no fuiste tú, ignora este mensaje.");
 
             mailSender.send(mensaje);
-            log.info("Correo de recuperación enviado exitosamente a: {}", destinatario);
+            log.info("Correo de recuperación enviado exitosamente a: {}", enmascararCorreo(destinatarioSeguro));
         } catch (MailException e) {
-            log.error("Error al enviar correo de recuperación a {}: {}", destinatario, e.getMessage());
+            log.error("Error al enviar correo de recuperación a {}: {}", enmascararCorreo(destinatarioSeguro), e.getMessage());
             throw e;
         }
     }
@@ -68,10 +71,12 @@ public class EmailServiceImpl implements EmailService {
             MetodoPago metodoPago,
             List<TicketOnlineDTO> tickets
     ) {
+        String destinatarioSeguro = sanitizarCabecera(destinatario);
+        String codigoOrdenSeguro = sanitizarCabecera(codigoOrden);
         try {
             SimpleMailMessage mensaje = new SimpleMailMessage();
-            mensaje.setTo(destinatario);
-            mensaje.setSubject("¡Tus Boletos para Territorio de Niños! - Orden #" + codigoOrden);
+            mensaje.setTo(destinatarioSeguro);
+            mensaje.setSubject("¡Tus Boletos para Territorio de Niños! - Orden #" + codigoOrdenSeguro);
 
             StringBuilder sb = new StringBuilder();
             sb.append("¡Hola, ").append(nombreCliente).append("!\n\n");
@@ -129,11 +134,88 @@ public class EmailServiceImpl implements EmailService {
 
             mensaje.setText(sb.toString());
             mailSender.send(mensaje);
-            log.info("Correo de boletos de compra online enviado exitosamente a: {} (Orden #{})", destinatario, codigoOrden);
+            log.info("Correo de boletos de compra online enviado exitosamente a: {} (Orden #{})",
+                    enmascararCorreo(destinatarioSeguro), codigoOrdenSeguro);
         } catch (MailException e) {
             log.warn("Aviso: No se pudo enviar el correo de boletos a {} (Orden #{}): {}. La compra se mantiene exitosa.",
-                    destinatario, codigoOrden, e.getMessage());
+                    enmascararCorreo(destinatarioSeguro), codigoOrdenSeguro, e.getMessage());
         }
+    }
+
+    @Override
+    @Async
+    public void enviarConfirmacionReservaAlquiler(ReservaAlquilerResponseDTO reserva) {
+        if (reserva == null || !StringUtils.hasText(reserva.correoCliente())) {
+            return;
+        }
+        String destinatarioSeguro = sanitizarCabecera(reserva.correoCliente());
+        String codigoSeguro = sanitizarCabecera(reserva.codigoReserva());
+        try {
+            SimpleMailMessage mensaje = new SimpleMailMessage();
+            mensaje.setTo(destinatarioSeguro);
+            mensaje.setSubject("Reserva de Alquiler para Fiestas - " + codigoSeguro + " | Territorio de Niños");
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("¡Hola, ").append(reserva.nombreCliente()).append("!\n\n");
+            sb.append("Hemos recibido tu solicitud de Alquiler para Fiestas en Territorio de Niños.\n\n");
+            sb.append("Código de Reserva: ").append(reserva.codigoReserva()).append("\n");
+            sb.append("Estado: ").append(reserva.estado()).append("\n");
+            sb.append("Fecha del Evento: ").append(reserva.fechaEvento()).append(" a las ").append(reserva.horaInicio()).append("\n");
+            sb.append("Municipio: ").append(reserva.municipio()).append(" — Dirección: ").append(reserva.direccionEvento()).append("\n");
+            if (reserva.horasAdicionales() != null && reserva.horasAdicionales() > 0) {
+                sb.append("Horas adicionales solicitadas: ").append(reserva.horasAdicionales()).append("\n");
+            }
+            sb.append("\n--- ATRACCIONES SELECCIONADAS ---\n");
+            if (reserva.items() != null) {
+                for (ReservaAlquilerItemDTO item : reserva.items()) {
+                    sb.append("• ").append(item.nombrePaquete()).append(" x ").append(item.cantidad());
+                    if (item.bajoCotizacion()) {
+                        sb.append(" (Bajo cotización)\n");
+                    } else {
+                        sb.append(" — ").append(formatearMoneda(item.subtotal())).append(" COP\n");
+                    }
+                }
+            }
+            sb.append("\n--- RESUMEN ECONÓMICO ---\n");
+            sb.append("Total estimado (ítems con tarifa): ").append(formatearMoneda(reserva.totalEstimado())).append(" COP\n");
+            sb.append("Monto pagado hoy: ").append(formatearMoneda(reserva.montoPagado())).append(" COP\n");
+            sb.append("Saldo pendiente: ").append(formatearMoneda(reserva.saldoPendiente())).append(" COP\n");
+            if (reserva.requiereCotizacionTransporte()) {
+                sb.append("* Nota: Transporte fuera de Armenia sujeto a cotización adicional.\n");
+            }
+            if (reserva.requiereCotizacionItems()) {
+                sb.append("* Nota: Tu reserva incluye atracciones bajo cotización; nuestro equipo te confirmará el valor final.\n");
+            }
+            sb.append("\nTodos nuestros paquetes incluyen 4 horas de servicio, 1 operario y transporte gratis dentro de Armenia.\n");
+            sb.append("Puedes consultar el estado de tu reserva en nuestra web con tu código y número de documento.\n\n");
+            sb.append("¡Gracias por elegir Territorio de Niños — Inflamos tu Diversión!");
+
+            mensaje.setText(sb.toString());
+            mailSender.send(mensaje);
+            log.info("Correo de reserva de alquiler enviado a {} (Reserva #{})",
+                    enmascararCorreo(destinatarioSeguro), codigoSeguro);
+        } catch (MailException e) {
+            log.warn("Aviso: No se pudo enviar el correo de reserva {} a {}: {}.",
+                    codigoSeguro, enmascararCorreo(destinatarioSeguro), e.getMessage());
+        }
+    }
+
+    private String sanitizarCabecera(String valor) {
+        if (valor == null) {
+            return "";
+        }
+        return valor.replace("\r", "").replace("\n", "").replace("\0", "").trim();
+    }
+
+    private String enmascararCorreo(String correo) {
+        if (correo == null || correo.isBlank()) {
+            return "***";
+        }
+        int arroba = correo.indexOf('@');
+        if (arroba <= 1) {
+            return "***" + (arroba >= 0 ? correo.substring(arroba) : "");
+        }
+        return correo.charAt(0) + "***" + correo.substring(arroba);
     }
 
     private String resolverIngresoTexto(TicketOnlineDTO t) {

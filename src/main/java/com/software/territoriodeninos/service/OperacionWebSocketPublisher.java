@@ -1,6 +1,7 @@
 package com.software.territoriodeninos.service;
 
 import com.software.territoriodeninos.dto.ColaAtraccionResponseDTO;
+import com.software.territoriodeninos.dto.DashboardTelemetriaEvent;
 import com.software.territoriodeninos.dto.OperacionWebSocketEvent;
 import com.software.territoriodeninos.dto.SesionJuegoResponseDTO;
 import lombok.RequiredArgsConstructor;
@@ -123,11 +124,28 @@ public class OperacionWebSocketPublisher {
         difundir(atraccionId, evento);
     }
 
+    public void publicarConfiguracionActualizada() {
+        OperacionWebSocketEvent evento = OperacionWebSocketEvent.crear(
+                "CONFIGURACION_ACTUALIZADA",
+                null,
+                null,
+                "Configuración institucional y de facturación actualizada",
+                null,
+                null
+        );
+        try {
+            messagingTemplate.convertAndSend("/topic/admin/dashboard", evento);
+            log.debug("Evento WebSocket CONFIGURACION_ACTUALIZADA difundido a /topic/admin/dashboard");
+        } catch (Exception ex) {
+            log.warn("No se pudo difundir el evento WebSocket CONFIGURACION_ACTUALIZADA: {}", ex.getMessage());
+        }
+    }
+
     private void difundir(Long atraccionId, OperacionWebSocketEvent evento) {
         try {
             String destinoEstacion = "/topic/atraccion/" + atraccionId;
             messagingTemplate.convertAndSend(destinoEstacion, evento);
-            messagingTemplate.convertAndSend("/topic/admin/dashboard", evento);
+            messagingTemplate.convertAndSend("/topic/admin/dashboard", DashboardTelemetriaEvent.fromOperacionEvent(evento));
             log.debug("Evento WebSocket {} difundido a {} y /topic/admin/dashboard", evento.tipo(), destinoEstacion);
         } catch (Exception ex) {
             log.warn("No se pudo difundir el evento WebSocket {}: {}", evento.tipo(), ex.getMessage());

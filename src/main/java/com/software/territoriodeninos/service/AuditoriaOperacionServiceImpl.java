@@ -14,6 +14,7 @@ import com.software.territoriodeninos.repository.TicketRepository;
 import com.software.territoriodeninos.repository.UsuarioRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,7 +40,7 @@ public class AuditoriaOperacionServiceImpl implements AuditoriaOperacionService 
     private final UsuarioRepository usuarioRepository;
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRED)
     public void registrarTransicionTicket(
             UUID ticketUuid,
             String estadoOrigen,
@@ -58,18 +59,16 @@ public class AuditoriaOperacionServiceImpl implements AuditoriaOperacionService 
                 .fechaEvento(LocalDateTime.now())
                 .build();
 
-        try {
-            auditoriaTicketRepository.save(registro);
-        } catch (Exception ex) {
-            log.warn("Fallo transitorio al guardar auditoría de ticket {} ({} -> {}), reintentando...",
-                    ticketUuid, estadoOrigen, estadoDestino);
-            try {
-                auditoriaTicketRepository.saveAndFlush(registro);
-            } catch (Exception retryEx) {
-                log.error("AUDITORIA_FALLIDA [ticket={}, origen={}, destino={}, usuario={}, motivo={}]: {}",
-                        ticketUuid, estadoOrigen, estadoDestino, usuarioId, motivo, retryEx.getMessage(), retryEx);
-            }
+        auditoriaTicketRepository.save(registro);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void registrarTransicionesEnLote(List<AuditoriaTicket> registros) {
+        if (registros == null || registros.isEmpty()) {
+            return;
         }
+        auditoriaTicketRepository.saveAll(registros);
     }
 
     @Override
@@ -92,16 +91,32 @@ public class AuditoriaOperacionServiceImpl implements AuditoriaOperacionService 
                     .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró ningún ticket con UUID: " + criterio));
             tickets = List.of(ticket);
         } else {
-            tickets = ticketRepository.findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc(criterio.trim());
+            tickets = ticketRepository.findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc(
+                    criterio.trim(), PageRequest.of(0, 200));
             if (tickets.isEmpty()) {
                 throw new RecursoNoEncontradoException("No se encontraron boletas asociadas al documento del acudiente: " + criterio);
             }
         }
 
+        List<UUID> ticketUuids = tickets.stream().map(Ticket::getUuidCodigo).filter(Objects::nonNull).toList();
+        List<AuditoriaTicket> todasAuditorias = ticketUuids.isEmpty()
+                ? Collections.emptyList()
+                : auditoriaTicketRepository.findByTicketUuidInOrderByFechaEventoAsc(ticketUuids);
+
+        Map<UUID, List<AuditoriaTicket>> auditoriasPorTicket = todasAuditorias != null
+                ? todasAuditorias.stream().collect(Collectors.groupingBy(AuditoriaTicket::getTicketUuid))
+                : Collections.emptyMap();
+
+        Set<Long> usuarioIds = todasAuditorias != null
+                ? todasAuditorias.stream().map(AuditoriaTicket::getUsuarioId).filter(Objects::nonNull).collect(Collectors.toSet())
+                : Collections.emptySet();
         Map<Long, String> usuariosCache = new HashMap<>();
+        if (!usuarioIds.isEmpty()) {
+            usuarioRepository.findAllById(usuarioIds).forEach(u -> usuariosCache.put(u.getId(), u.getNombre()));
+        }
 
         return tickets.stream().map(ticket -> {
-            List<AuditoriaTicket> auditorias = auditoriaTicketRepository.findByTicketUuidOrderByFechaEventoAsc(ticket.getUuidCodigo());
+            List<AuditoriaTicket> auditorias = auditoriasPorTicket.getOrDefault(ticket.getUuidCodigo(), Collections.emptyList());
 
             List<TimelineTicketDTO.EventoTimelineTicketDTO> eventos = auditorias.stream().map(a -> {
                 String operarioNombre = "Sistema Automático";
@@ -172,12 +187,35 @@ public class AuditoriaOperacionServiceImpl implements AuditoriaOperacionService 
                 fechaInicio,
                 fechaFin,
                 atraccionId,
-                tipoPausaNormalizado
+                tipoPausaNormalizado,
+                PageRequest.of(0, 500)
         );
+        if (logs == null) {
+            logs = Collections.emptyList();
+        }
 
         long inactividadOperativaSeg = 0L;
         long inactividadTecnicaSeg = 0L;
         long inactividadTotalSeg = 0L;
+
+        List<Object[]> totalesSql = logIncidentePausaRepository.sumInactividadPorTipoPausa(fechaInicio, fechaFin, atraccionId);
+        boolean usarTotalesSql = totalesSql != null && !totalesSql.isEmpty();
+        if (usarTotalesSql) {
+            for (Object[] row : totalesSql) {
+                if (row == null || row.length < 2 || row[1] == null) continue;
+                String tipoSql = row[0] != null ? row[0].toString().toUpperCase() : "OPERATIVA";
+                long seg = ((Number) row[1]).longValue();
+                if (tipoPausaNormalizado != null && !tipoPausaNormalizado.equals(tipoSql)) {
+                    continue;
+                }
+                if (tipoSql.contains("TECNIC") || tipoSql.contains("MANTENIMIENTO")) {
+                    inactividadTecnicaSeg += seg;
+                } else {
+                    inactividadOperativaSeg += seg;
+                }
+                inactividadTotalSeg += seg;
+            }
+        }
 
         List<IncidenteDetalleDTO> incidentes = new ArrayList<>();
 
@@ -194,12 +232,14 @@ public class AuditoriaOperacionServiceImpl implements AuditoriaOperacionService 
             double duracionMin = BigDecimal.valueOf(duracionSeg / 60.0).setScale(2, RoundingMode.HALF_UP).doubleValue();
 
             String tipo = log.getTipoPausa() != null ? log.getTipoPausa().toUpperCase() : "OPERATIVA";
-            if (tipo.contains("TECNIC") || tipo.contains("MANTENIMIENTO")) {
-                inactividadTecnicaSeg += duracionSeg;
-            } else {
-                inactividadOperativaSeg += duracionSeg;
+            if (!usarTotalesSql) {
+                if (tipo.contains("TECNIC") || tipo.contains("MANTENIMIENTO")) {
+                    inactividadTecnicaSeg += duracionSeg;
+                } else {
+                    inactividadOperativaSeg += duracionSeg;
+                }
+                inactividadTotalSeg += duracionSeg;
             }
-            inactividadTotalSeg += duracionSeg;
 
             Long aId = null;
             String atraccionNombre = "N/A";

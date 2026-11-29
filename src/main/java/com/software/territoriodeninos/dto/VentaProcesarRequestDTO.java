@@ -6,6 +6,7 @@ import com.software.territoriodeninos.util.MetodoPago;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -32,11 +33,13 @@ public record VentaProcesarRequestDTO(
 
     @NotNull(message = "El monto recibido es obligatorio")
     @DecimalMin(value = "0.00", inclusive = true, message = "El monto recibido no puede ser negativo")
+    @Digits(integer = 10, fraction = 2, message = "El monto recibido tiene un formato numérico inválido")
     @JsonAlias({"monto_recibido", "efectivoRecibido", "valorRecibido"})
     @Schema(description = "Monto entregado por el cliente para el pago", example = "50000.00")
     BigDecimal montoRecibido,
 
     @DecimalMin(value = "0.00", inclusive = true, message = "El descuento no puede ser negativo")
+    @Digits(integer = 10, fraction = 2, message = "El descuento tiene un formato numérico inválido")
     @Schema(description = "Descuento global aplicado a la venta (opcional)", example = "0.00")
     BigDecimal descuento,
 
@@ -45,15 +48,18 @@ public record VentaProcesarRequestDTO(
     String observaciones,
 
     @NotEmpty(message = "La venta debe incluir al menos un ítem detallado")
+    @Size(max = 50, message = "Una venta no puede exceder 50 líneas detalladas")
     @Valid
     @JsonAlias({"detalles", "lineas"})
     @Schema(description = "Lista de ítems detallados de la venta")
     List<@Valid DetalleVentaRequestDTO> items,
 
+    @Size(max = 30, message = "El documento del cliente no puede exceder 30 caracteres")
     @JsonAlias({"numeroDocumento", "documentoCliente"})
     @Schema(description = "Número de documento del cliente (opcional para resolución automática en mostrador)")
     String clienteDocumento,
 
+    @Size(max = 150, message = "El nombre del cliente no puede exceder 150 caracteres")
     @JsonAlias({"nombreCliente", "titular"})
     @Schema(description = "Nombre completo del cliente (opcional para resolución automática en mostrador)")
     String clienteNombre

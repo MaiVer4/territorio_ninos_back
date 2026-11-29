@@ -201,4 +201,24 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
         assertEquals("Error interno del servidor", response.getBody().getMensaje());
     }
+
+    @Test
+    @DisplayName("Handlers HTTP estándar (404, 405) y ConstraintViolation filtran detalles internos")
+    void handlersHttpEstandarYConstraintViolation() {
+        var notFound = new org.springframework.web.servlet.resource.NoResourceFoundException(
+                org.springframework.http.HttpMethod.GET, "/no-existe", "No resource");
+        assertEquals(HttpStatus.NOT_FOUND, exceptionHandler.handleNoResourceFound(notFound).getStatusCode());
+
+        var methodNotAllowed = new org.springframework.web.HttpRequestMethodNotSupportedException("DELETE");
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, exceptionHandler.handleMethodNotSupported(methodNotAllowed).getStatusCode());
+
+        jakarta.validation.ConstraintViolation<?> cv = mock(jakarta.validation.ConstraintViolation.class);
+        when(cv.getMessage()).thenReturn("La lista no puede estar vacía");
+        var cve = new jakarta.validation.ConstraintViolationException("validarVenta.items: La lista no puede estar vacía",
+                java.util.Set.of(cv));
+        ResponseEntity<ErrorResponse> cvResp = exceptionHandler.handleConstraintViolation(cve);
+        assertEquals(HttpStatus.BAD_REQUEST, cvResp.getStatusCode());
+        assertEquals("La lista no puede estar vacía", cvResp.getBody().getDetalles());
+        assertFalse(cvResp.getBody().getDetalles().toString().contains("validarVenta.items"));
+    }
 }

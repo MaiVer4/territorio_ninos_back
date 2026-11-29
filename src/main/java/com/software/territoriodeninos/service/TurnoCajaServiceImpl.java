@@ -25,7 +25,6 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
@@ -99,11 +98,18 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
     @Transactional
     public TurnoCajaResponseDTO cerrarTurno(CierreCajaDTO dto, Authentication auth) {
         Usuario usuario = obtenerUsuarioYValidarRol(auth);
-        TurnoCaja turno = obtenerTurnoAbiertoPorUsuario(usuario.getId());
+        TurnoCaja turnoBase = obtenerTurnoAbiertoPorUsuario(usuario.getId());
+        TurnoCaja turno = turnoCajaRepository.findByIdForUpdate(turnoBase.getId())
+                .or(() -> turnoCajaRepository.findById(turnoBase.getId()))
+                .orElse(turnoBase);
+
+        if (!EstadoTurnoCaja.ABIERTO.equals(turno.getEstado())) {
+            throw new TurnoConflictoException("El turno de caja ya fue cerrado concurrentemente.");
+        }
 
         BigDecimal totalEsperado = calcularTotalEsperadoEfectivo(turno);
-        BigDecimal montoReportado = dto.montoEfectivoReportado();
-        BigDecimal diferencia = montoReportado.subtract(totalEsperado);
+        BigDecimal montoReportado = dto.montoEfectivoReportado().setScale(2, java.math.RoundingMode.HALF_UP);
+        BigDecimal diferencia = montoReportado.subtract(totalEsperado).setScale(2, java.math.RoundingMode.HALF_UP);
 
         validarJustificacionDiferencia(diferencia, dto.observaciones());
 
@@ -138,6 +144,9 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
         return turnos.stream()
                 .map(t -> {
                     String nombreCajero = nombresUsuarios.getOrDefault(t.getUsuarioId(), "Cajero #" + t.getUsuarioId());
+                    if (soloPropios && EstadoTurnoCaja.ABIERTO.equals(t.getEstado())) {
+                        return TurnoCajaResponseDTO.fromEntityCiego(t, nombreCajero);
+                    }
                     return TurnoCajaResponseDTO.fromEntity(t, nombreCajero);
                 })
                 .toList();
@@ -150,7 +159,8 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
             throw new ReglaNegocioException("El ID del turno es obligatorio");
         }
         Usuario usuario = obtenerUsuarioYValidarRol(auth);
-        TurnoCaja turno = turnoCajaRepository.findById(idTurno)
+        TurnoCaja turno = turnoCajaRepository.findByIdForUpdate(idTurno)
+                .or(() -> turnoCajaRepository.findById(idTurno))
                 .orElseThrow(() -> new RecursoNoEncontradoException("Turno de caja con ID " + idTurno + " no encontrado"));
 
         validarTurnoParaArqueo(turno, usuario);
@@ -158,6 +168,9 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
         BigDecimal montoRecontado = (dto != null && dto.montoEfectivoRecontado() != null)
                 ? dto.montoEfectivoRecontado()
                 : BigDecimal.ZERO;
+        if (montoRecontado.compareTo(BigDecimal.ZERO) < 0) {
+            throw new ReglaNegocioException("El monto recontado no puede ser negativo.");
+        }
 
         String detalleArqueo = String.format("Arqueo intermedio: monto recontado $%s", montoRecontado);
         if (dto != null && StringUtils.hasText(dto.observaciones())) {
@@ -268,12 +281,16 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
                 throw new ReglaNegocioException("Formato de fecha inválido: '" + fecha + "'. Use el formato YYYY-MM-DD.");
             }
             LocalDateTime inicio = localDate.atStartOfDay();
-            LocalDateTime fin = localDate.atTime(LocalTime.MAX);
+            LocalDateTime finExclusivo = localDate.plusDays(1).atStartOfDay();
 
             if (soloPropios && usuarioId != null) {
-                return turnoCajaRepository.findByUsuarioIdAndFechaAperturaBetweenOrderByFechaAperturaDesc(usuarioId, inicio, fin);
+                return turnoCajaRepository.findByUsuarioIdAndFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(
+                        usuarioId, inicio, finExclusivo
+                );
             }
-            return turnoCajaRepository.findByFechaAperturaBetweenOrderByFechaAperturaDesc(inicio, fin);
+            return turnoCajaRepository.findByFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(
+                    inicio, finExclusivo
+            );
         }
 
         if (soloPropios && usuarioId != null) {

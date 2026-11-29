@@ -15,6 +15,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.List;
 
@@ -39,7 +40,10 @@ public interface UsuarioApi {
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = UsuarioResponseDTO.class))),
             @ApiResponse(responseCode = "401", description = "No autenticado")
     })
-    ResponseEntity<List<UsuarioResponseDTO>> obtenerTodos();
+    ResponseEntity<List<UsuarioResponseDTO>> obtenerTodos(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    );
 
     @Operation(summary = "Obtener usuario por ID", description = "Obtiene un usuario específico por su ID")
     @ApiResponses(value = {
@@ -100,7 +104,11 @@ public interface UsuarioApi {
             @ApiResponse(responseCode = "400", description = "Rol inválido"),
             @ApiResponse(responseCode = "401", description = "No autenticado")
     })
-    ResponseEntity<List<UsuarioResponseDTO>> obtenerPorRol(@PathVariable String rol);
+    ResponseEntity<List<UsuarioResponseDTO>> obtenerPorRol(
+            @PathVariable String rol,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    );
 
     @Operation(summary = "Eliminar usuario permanentemente", description = "Elimina un usuario del sistema de forma definitiva (solo ADMINISTRADOR)")
     @ApiResponses(value = {

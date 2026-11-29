@@ -395,4 +395,57 @@ class VentaRollbackIntegrationTest {
         TurnoCaja turnoPost = turnoCajaRepository.findById(turnoCaja.getId()).orElseThrow();
         assertEquals(balanceAntes, turnoPost.getVentasEfectivoSistema());
     }
+
+    @Test
+    @DisplayName("Política Fiscal Única (P0): Con IVA 19%, pagar boleta de $15.000 con billete de $20.000 o $50.000 cobra exacto $15.000")
+    void testProcesarVenta_IvaIncluidoIndependienteDelBillete() throws Exception {
+        ConfiguracionParque configPrevia = configuracionParqueRepository.findFirstByOrderByIdAsc().orElse(null);
+        ConfiguracionParque configIva = configPrevia != null ? configPrevia : ConfiguracionParque.builder()
+                .nombreParque("Territorio de Niños")
+                .nombreComercial("Territorio de Niños")
+                .razonSocial("Territorio S.A.S.")
+                .nit("900.000.000-1")
+                .direccion("Av. Bolívar")
+                .telefono("3000000000")
+                .ciudad("Armenia")
+                .politicasSeguridad("Normas")
+                .anchoPapelMm(80)
+                .mensajePie("Gracias")
+                .pieTicketLegal("Legal")
+                .tiempoGraciaGeneralSegundos(60)
+                .build();
+        Boolean aplicaAntes = configIva.getAplicaImpuesto();
+        BigDecimal pctAntes = configIva.getPorcentajeImpuesto();
+        configIva.setAplicaImpuesto(true);
+        configIva.setPorcentajeImpuesto(new BigDecimal("19.00"));
+        configIva = configuracionParqueRepository.saveAndFlush(configIva);
+
+        try {
+            DetalleVentaRequestDTO item = new DetalleVentaRequestDTO(
+                    atraccion.getId(), menor.getId(), TipoTarifa.TIEMPO, tarifaTiempo.getId(),
+                    null, 1, new BigDecimal("15000.00"), new BigDecimal("15000.00")
+            );
+            VentaProcesarRequestDTO pagoCon50k = new VentaProcesarRequestDTO(
+                    cliente.getId(), turnoCaja.getId(), MetodoPago.EFECTIVO,
+                    new BigDecimal("50000.00"), BigDecimal.ZERO, "Pago billete 50k", List.of(item)
+            );
+
+            mockMvc.perform(post("/api/ventas/procesar")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pagoCon50k)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.montoTotal", is(15000.00)))
+                    .andExpect(jsonPath("$.impuestos", is(2394.96)))
+                    .andExpect(jsonPath("$.subtotal", is(12605.04)))
+                    .andExpect(jsonPath("$.cambio", is(35000.00)));
+        } finally {
+            if (configPrevia != null) {
+                configIva.setAplicaImpuesto(aplicaAntes);
+                configIva.setPorcentajeImpuesto(pctAntes);
+                configuracionParqueRepository.saveAndFlush(configIva);
+            } else {
+                configuracionParqueRepository.deleteById(configIva.getId());
+            }
+        }
+    }
 }

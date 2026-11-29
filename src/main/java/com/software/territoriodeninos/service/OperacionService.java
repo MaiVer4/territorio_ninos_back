@@ -23,7 +23,11 @@ public interface OperacionService {
     /**
      * Obtiene la cola activa de menores dentro de la atracción ordenada por vencimiento próximo.
      */
-    ColaAtraccionResponseDTO obtenerCola(Long atraccionId);
+    ColaAtraccionResponseDTO obtenerCola(Long atraccionId, Authentication auth);
+
+    default ColaAtraccionResponseDTO obtenerCola(Long atraccionId) {
+        return obtenerCola(atraccionId, null);
+    }
 
     /**
      * Pausa el cronómetro de una sesión individual por contingencia (llanto, baño, etc.).
@@ -53,7 +57,11 @@ public interface OperacionService {
     /**
      * Sincroniza el reloj de la terminal con el epoch del servidor y entrega la cola recalculada (HU-35.01, HU-35.02).
      */
-    SincronizacionRelojResponseDTO sincronizarReloj(Long atraccionId);
+    SincronizacionRelojResponseDTO sincronizarReloj(Long atraccionId, Authentication auth);
+
+    default SincronizacionRelojResponseDTO sincronizarReloj(Long atraccionId) {
+        return sincronizarReloj(atraccionId, null);
+    }
 
     /**
      * Obtiene las métricas de aforo y ocupación en tiempo real para una atracción.

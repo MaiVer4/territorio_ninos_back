@@ -81,6 +81,10 @@ public class SesionJuego {
     @Builder.Default
     private Boolean alertaExpiracionEnviada = false;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     @PrePersist
     protected void onCreate() {
         if (this.horaInicio == null) {

@@ -57,6 +57,37 @@ public class ConfiguracionParque {
     @Builder.Default
     private BigDecimal porcentajeImpuesto = BigDecimal.ZERO;
 
+    @Builder.Default
+    private String eslogan = "Inflamos tu Diversión";
+
+    @Builder.Default
+    private String horarioAtencion = "Lunes a Domingo · 2:00 PM a 9:00 PM";
+
+    @Builder.Default
+    private String instagramHandle = "@_territorio.de.ninos_";
+
+    @Builder.Default
+    private String facebookHandle = "territorio.de.ninos_";
+
+    @Column(length = 500)
+    @Builder.Default
+    private String googleMapsUrl = "https://maps.google.com/?q=Estadio+Centenario+Armenia+Quindio";
+
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    @Builder.Default
+    private Boolean promoMiercolesActiva = true;
+
+    @Builder.Default
+    private String promoMiercolesTitulo = "¡Miércoles 2x1 en todas nuestras atracciones!";
+
+    @Column(length = 600)
+    @Builder.Default
+    private String promoMiercolesDetalle = "Los miércoles te diviertes el doble en atracciones disponibles y disfrutas súper descuentos en todo nuestro Mall de Comidas. Aplica únicamente para consumo en punto físico. Sujeto a condiciones climáticas.";
+
+    @Column(nullable = false, columnDefinition = "integer default 50")
+    @Builder.Default
+    private Integer porcentajeAnticipoAlquiler = 50;
+
     @PrePersist
     @PreUpdate
     protected void asegurarValoresPorDefecto() {
@@ -71,6 +102,33 @@ public class ConfiguracionParque {
         }
         if (this.anchoPapelMm == null) {
             this.anchoPapelMm = 80;
+        }
+        if (this.eslogan == null || this.eslogan.isBlank()) {
+            this.eslogan = "Inflamos tu Diversión";
+        }
+        if (this.horarioAtencion == null || this.horarioAtencion.isBlank()) {
+            this.horarioAtencion = "Lunes a Domingo · 2:00 PM a 9:00 PM";
+        }
+        if (this.instagramHandle == null || this.instagramHandle.isBlank()) {
+            this.instagramHandle = "@_territorio.de.ninos_";
+        }
+        if (this.facebookHandle == null || this.facebookHandle.isBlank()) {
+            this.facebookHandle = "territorio.de.ninos_";
+        }
+        if (this.googleMapsUrl == null || this.googleMapsUrl.isBlank()) {
+            this.googleMapsUrl = "https://maps.google.com/?q=Estadio+Centenario+Armenia+Quindio";
+        }
+        if (this.promoMiercolesActiva == null) {
+            this.promoMiercolesActiva = true;
+        }
+        if (this.promoMiercolesTitulo == null || this.promoMiercolesTitulo.isBlank()) {
+            this.promoMiercolesTitulo = "¡Miércoles 2x1 en todas nuestras atracciones!";
+        }
+        if (this.promoMiercolesDetalle == null || this.promoMiercolesDetalle.isBlank()) {
+            this.promoMiercolesDetalle = "Los miércoles te diviertes el doble en atracciones disponibles y disfrutas súper descuentos en todo nuestro Mall de Comidas. Aplica únicamente para consumo en punto físico. Sujeto a condiciones climáticas.";
+        }
+        if (this.porcentajeAnticipoAlquiler == null) {
+            this.porcentajeAnticipoAlquiler = 50;
         }
     }
 }

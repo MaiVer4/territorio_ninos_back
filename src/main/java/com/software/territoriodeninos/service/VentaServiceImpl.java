@@ -9,6 +9,7 @@ import com.software.territoriodeninos.dto.TicketResponseDTO;
 import com.software.territoriodeninos.dto.VentaProcesarRequestDTO;
 import com.software.territoriodeninos.dto.VentaResponseDTO;
 import com.software.territoriodeninos.entity.Atraccion;
+import com.software.territoriodeninos.entity.AuditoriaTicket;
 import com.software.territoriodeninos.entity.Cliente;
 import com.software.territoriodeninos.entity.DetalleVenta;
 import com.software.territoriodeninos.entity.Menor;
@@ -79,10 +80,20 @@ public class VentaServiceImpl implements VentaService {
     private final TarifaTiempoRepository tarifaTiempoRepository;
     private final TarifaEventoRepository tarifaEventoRepository;
     private EstimadorIngresoService estimadorIngresoService;
+    private TarifaResolucionService tarifaResolucionService;
 
     @Autowired(required = false)
     public void setEstimadorIngresoService(EstimadorIngresoService estimadorIngresoService) {
         this.estimadorIngresoService = estimadorIngresoService;
+    }
+
+    @Autowired(required = false)
+    public void setTarifaResolucionService(TarifaResolucionService tarifaResolucionService) {
+        this.tarifaResolucionService = tarifaResolucionService;
+    }
+
+    private TarifaResolucionService resolverTarifa() {
+        return tarifaResolucionService != null ? tarifaResolucionService : new TarifaResolucionService();
     }
 
     @Autowired
@@ -160,11 +171,8 @@ public class VentaServiceImpl implements VentaService {
         // 4. Validación individual de ítems y preparación para cotización
         ResultadoValidacionItems resultadoItems = procesarYValidarItems(request.items(), cliente);
 
-        // 5. Liquidación financiera y cálculo de cambio (soportando modalidad IVA incluido del POS)
-        CotizacionResponseDTO cotizacion = ajustarCotizacionSegunModalidadPos(
-                liquidarCotizacion(resultadoItems.itemsParaCotizar(), request.descuento()),
-                request.montoRecibido()
-        );
+        // 5. Liquidación financiera y cálculo de cambio (política única determinística)
+        CotizacionResponseDTO cotizacion = liquidarCotizacion(resultadoItems.itemsParaCotizar(), request.descuento());
         BigDecimal montoTotal = cotizacion.totalNeto();
         BigDecimal cambio = validarYCalcularCambio(request.montoRecibido(), montoTotal);
 
@@ -184,16 +192,22 @@ public class VentaServiceImpl implements VentaService {
 
     @Override
     @Transactional(readOnly = true)
-    public VentaResponseDTO obtenerVentaPorId(Long id) {
+    public VentaResponseDTO obtenerVentaPorId(Long id, Authentication auth) {
         Venta venta = ventaRepository.findById(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Venta no encontrada con ID: " + id));
+        Usuario usuarioAutenticado = resolverUsuarioEnSesion(auth);
+        if (usuarioAutenticado != null && usuarioAutenticado.getRol() != null
+                && NombreRol.TAQUILLERO.equals(usuarioAutenticado.getRol().getNombre())) {
+            TurnoCaja turno = venta.getTurnoCaja();
+            if (turno == null || !turno.getUsuarioId().equals(usuarioAutenticado.getId())) {
+                throw new AccessDeniedException("No tiene permisos para consultar ventas de otro cajero o canal.");
+            }
+        }
         List<Ticket> tickets = ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(id);
         return mapToResponseDTO(venta, tickets);
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public List<VentaResponseDTO> obtenerVentasPorTurno(Long turnoCajaId) {
+    private List<VentaResponseDTO> obtenerVentasPorTurno(Long turnoCajaId) {
         List<Venta> ventas = ventaRepository.findByTurnoCajaIdOrderByFechaVentaDesc(turnoCajaId);
         if (ventas.isEmpty()) {
             return List.of();
@@ -245,6 +259,9 @@ public class VentaServiceImpl implements VentaService {
         }
         if (request.metodoPago() == null) {
             throw new ReglaNegocioException("El método de pago es obligatorio");
+        }
+        if (MetodoPago.MIXTO.equals(request.metodoPago())) {
+            throw new ReglaNegocioException("El método de pago MIXTO no está habilitado hasta contar con desglose de medios de pago.");
         }
         if (request.montoRecibido() == null || request.montoRecibido().compareTo(BigDecimal.ZERO) < 0) {
             throw new ReglaNegocioException("El monto recibido no puede ser nulo ni negativo");
@@ -314,6 +331,27 @@ public class VentaServiceImpl implements VentaService {
         List<Long> tarifasEventoPorItem = new ArrayList<>();
         Map<Long, Atraccion> atraccionesCache = new HashMap<>();
         Map<Long, Menor> menoresCache = new HashMap<>();
+        java.util.Set<Long> atraccionIdsBatch = items.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(DetalleVentaRequestDTO::atraccionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (!atraccionIdsBatch.isEmpty()) {
+            atraccionRepository.findAllById(atraccionIdsBatch).forEach(a -> {
+                if (a != null && a.getId() != null) atraccionesCache.put(a.getId(), a);
+            });
+        }
+        java.util.Set<Long> menorIdsBatch = items.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(DetalleVentaRequestDTO::menorId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (!menorIdsBatch.isEmpty()) {
+            menorRepository.findAllById(menorIdsBatch).forEach(m -> {
+                if (m != null && m.getId() != null) menoresCache.put(m.getId(), m);
+            });
+        }
+        java.util.Set<UUID> uuidsSolicitud = new java.util.HashSet<>();
 
         for (DetalleVentaRequestDTO itemDto : items) {
             if (itemDto == null) {
@@ -321,6 +359,16 @@ public class VentaServiceImpl implements VentaService {
             }
             if (itemDto.atraccionId() == null) {
                 throw new ReglaNegocioException("El ID de la atracción es obligatorio para cada ítem");
+            }
+            if (itemDto.uuid() != null && !itemDto.uuid().isBlank()) {
+                try {
+                    UUID uuidItem = UUID.fromString(itemDto.uuid().trim());
+                    if (!uuidsSolicitud.add(uuidItem)) {
+                        throw new ReglaNegocioException("No se permiten UUIDs duplicados en la misma venta: " + uuidItem);
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // UUID no estándar será descartado en generación
+                }
             }
 
             Atraccion atraccion = atraccionesCache.computeIfAbsent(itemDto.atraccionId(), id ->
@@ -331,6 +379,10 @@ public class VentaServiceImpl implements VentaService {
             if (!EstadoAtraccion.ACTIVO.equals(atraccion.getEstado())) {
                 throw new ReglaNegocioException("La atracción '" + atraccion.getNombre() +
                         "' no se encuentra activa (estado: " + atraccion.getEstado() + ") y no admite ventas");
+            }
+
+            if (itemDto.menorEdad() != null && (itemDto.menorEdad() < 1 || itemDto.menorEdad() > 17)) {
+                throw new ReglaNegocioException("La edad del menor debe estar comprendida entre 1 y 17 años.");
             }
 
             Menor menor = null;
@@ -365,6 +417,23 @@ public class VentaServiceImpl implements VentaService {
                 }
             }
 
+            if (menor != null) {
+                Integer edadMenor = menor.getEdadActual() != null ? menor.getEdadActual() : menor.getEdad();
+                if (edadMenor != null) {
+                    if (edadMenor < 1 || edadMenor > 17) {
+                        throw new ReglaNegocioException("La edad del menor debe estar comprendida entre 1 y 17 años.");
+                    }
+                    if (atraccion.getEdadMinima() != null && edadMenor < atraccion.getEdadMinima()) {
+                        throw new ReglaNegocioException("El menor '" + menor.getNombreCompleto() + "' (" + edadMenor +
+                                " años) no cumple con la edad mínima (" + atraccion.getEdadMinima() + " años) para '" + atraccion.getNombre() + "'.");
+                    }
+                    if (atraccion.getEdadMaxima() != null && edadMenor > atraccion.getEdadMaxima()) {
+                        throw new ReglaNegocioException("El menor '" + menor.getNombreCompleto() + "' (" + edadMenor +
+                                " años) supera la edad máxima permitida (" + atraccion.getEdadMaxima() + " años) para '" + atraccion.getNombre() + "'.");
+                    }
+                }
+            }
+
             int cantidad = (itemDto.cantidad() != null && itemDto.cantidad() > 0) ? itemDto.cantidad() : 1;
             if (itemDto.precioUnitario() == null || itemDto.precioUnitario().compareTo(BigDecimal.ZERO) < 0) {
                 throw new ReglaNegocioException("El precio unitario no puede ser nulo ni negativo");
@@ -372,6 +441,7 @@ public class VentaServiceImpl implements VentaService {
             if (itemDto.tipoTarifa() == null) {
                 throw new ReglaNegocioException("El tipo de tarifa es obligatorio para cada ítem");
             }
+            resolverTarifa().validarCombinacionTarifa(itemDto.tipoTarifa(), itemDto.tarifaTiempoId(), itemDto.tarifaEventoId(), atraccion);
 
             Long tarifaTiempoId = itemDto.tarifaTiempoId();
             if (TipoTarifa.TIEMPO.equals(itemDto.tipoTarifa()) && tarifaTiempoId == null) {
@@ -408,9 +478,11 @@ public class VentaServiceImpl implements VentaService {
             }
 
             if (TipoTarifa.MINUTO_BASE.equals(itemDto.tipoTarifa())) {
-                if (atraccion.getTarifaMinuto() == null || itemDto.precioUnitario().compareTo(atraccion.getTarifaMinuto()) != 0) {
+                BigDecimal precioOficialBase = resolverTarifa().calcularPrecioMinutoBase(atraccion);
+                BigDecimal precioEnviado = itemDto.precioUnitario().setScale(2, RoundingMode.HALF_UP);
+                if (precioEnviado.compareTo(precioOficialBase) != 0) {
                     throw new ReglaNegocioException("El precio unitario enviado ($" + itemDto.precioUnitario() +
-                            ") no coincide con la tarifa base por minuto de la atracción ($" + atraccion.getTarifaMinuto() + ")");
+                            ") no coincide con la tarifa base configurada de la atracción ($" + precioOficialBase + ")");
                 }
             }
 
@@ -435,40 +507,6 @@ public class VentaServiceImpl implements VentaService {
     private CotizacionResponseDTO liquidarCotizacion(List<ItemCotizacionDTO> itemsParaCotizar, BigDecimal descuento) {
         CotizacionRequestDTO cotizacionRequest = new CotizacionRequestDTO(itemsParaCotizar, null, descuento);
         return ventaCalculoService.cotizarVenta(cotizacionRequest);
-    }
-
-    private CotizacionResponseDTO ajustarCotizacionSegunModalidadPos(
-            CotizacionResponseDTO cotizacion,
-            BigDecimal montoRecibidoParam
-    ) {
-        if (cotizacion == null || montoRecibidoParam == null) {
-            return cotizacion;
-        }
-        // Si la configuración tiene IVA activo pero el POS opera con tarifas de IVA incluido
-        // (montoRecibido >= baseGravable y montoRecibido < totalNeto con IVA sumado encima)
-        if (cotizacion.impuestos() != null
-                && cotizacion.impuestos().compareTo(BigDecimal.ZERO) > 0
-                && cotizacion.baseGravable() != null
-                && montoRecibidoParam.compareTo(cotizacion.baseGravable()) >= 0
-                && montoRecibidoParam.compareTo(cotizacion.totalNeto()) < 0) {
-            BigDecimal totalIncluido = cotizacion.baseGravable().setScale(2, RoundingMode.HALF_UP);
-            BigDecimal divisor = BigDecimal.ONE.add(
-                    cotizacion.porcentajeImpuesto().divide(new BigDecimal("100.00"), 6, RoundingMode.HALF_UP)
-            );
-            BigDecimal baseNeta = totalIncluido.divide(divisor, 2, RoundingMode.HALF_UP);
-            BigDecimal impIncluido = totalIncluido.subtract(baseNeta).setScale(2, RoundingMode.HALF_UP);
-            return new CotizacionResponseDTO(
-                    cotizacion.subtotales(),
-                    cotizacion.items(),
-                    baseNeta,
-                    cotizacion.descuento(),
-                    baseNeta,
-                    cotizacion.porcentajeImpuesto(),
-                    impIncluido,
-                    totalIncluido
-            );
-        }
-        return cotizacion;
     }
 
     private BigDecimal validarYCalcularCambio(BigDecimal montoRecibidoParam, BigDecimal montoTotal) {
@@ -598,27 +636,37 @@ public class VentaServiceImpl implements VentaService {
         List<Ticket> ticketsGuardados = ticketRepository.saveAll(ticketsGenerados);
         log.info("Se generaron y persistieron {} tickets para la venta ID #{}", ticketsGuardados.size(), ventaGuardada.getId());
 
-        for (Ticket t : ticketsGuardados) {
-            auditoriaOperacionService.registrarTransicionTicket(
-                    t.getUuidCodigo(),
-                    null,
-                    EstadoTicket.PAGADO.name(),
-                    "Emisión de ticket tras venta exitosa #" + ventaGuardada.getId(),
-                    turnoCaja.getUsuarioId(),
-                    "Terminal Taquilla"
-            );
-        }
+        LocalDateTime ahoraAuditoria = LocalDateTime.now();
+        String motivoEmision = "Emisión de ticket tras venta exitosa #" + ventaGuardada.getId();
+        List<AuditoriaTicket> auditorias = ticketsGuardados.stream()
+                .map(t -> AuditoriaTicket.builder()
+                        .ticketUuid(t.getUuidCodigo())
+                        .estadoOrigen(null)
+                        .estadoDestino(EstadoTicket.PAGADO.name())
+                        .motivo(motivoEmision)
+                        .usuarioId(turnoCaja.getUsuarioId())
+                        .dispositivoInfo("Terminal Taquilla")
+                        .fechaEvento(ahoraAuditoria)
+                        .build())
+                .toList();
+        auditoriaOperacionService.registrarTransicionesEnLote(auditorias);
 
         return ticketsGuardados;
     }
 
     private void actualizarBalanceCajaSiAplica(TurnoCaja turnoCaja, MetodoPago metodoPago, BigDecimal montoTotal) {
         if (MetodoPago.EFECTIVO.equals(metodoPago)) {
+            BigDecimal montoNormalizado = montoTotal.setScale(2, RoundingMode.HALF_UP);
+            int filas = turnoCajaRepository.acumularEfectivoSiAbierto(turnoCaja.getId(), montoNormalizado);
+            if (filas == 0) {
+                throw new com.software.territoriodeninos.exception.TurnoConflictoException(
+                        "El turno de caja especificado (ID " + turnoCaja.getId() + ") no se encuentra ABIERTO."
+                );
+            }
             BigDecimal ventasActuales = turnoCaja.getVentasEfectivoSistema() != null
                     ? turnoCaja.getVentasEfectivoSistema()
                     : BigDecimal.ZERO;
-            turnoCaja.setVentasEfectivoSistema(ventasActuales.add(montoTotal).setScale(2, RoundingMode.HALF_UP));
-            turnoCajaRepository.save(turnoCaja);
+            turnoCaja.setVentasEfectivoSistema(ventasActuales.add(montoNormalizado).setScale(2, RoundingMode.HALF_UP));
             log.info("Balance de ventas en efectivo del turno #{} actualizado a ${}", turnoCaja.getId(), turnoCaja.getVentasEfectivoSistema());
         }
     }
@@ -646,7 +694,8 @@ public class VentaServiceImpl implements VentaService {
         Usuario usuarioAutenticado = resolverUsuarioEnSesion(auth);
 
         if (turnoCajaId != null) {
-            TurnoCaja turno = turnoCajaRepository.findById(turnoCajaId)
+            TurnoCaja turno = turnoCajaRepository.findByIdForUpdate(turnoCajaId)
+                    .or(() -> turnoCajaRepository.findById(turnoCajaId))
                     .orElseThrow(() -> new RecursoNoEncontradoException("Turno de caja no encontrado con ID: " + turnoCajaId));
             if (!EstadoTurnoCaja.ABIERTO.equals(turno.getEstado())) {
                 throw new ReglaNegocioException("El turno de caja especificado (ID " + turnoCajaId + ") no se encuentra ABIERTO");
@@ -664,10 +713,7 @@ public class VentaServiceImpl implements VentaService {
                     .orElseThrow(() -> new ReglaNegocioException("No se encontró ningún turno de caja ABIERTO para el cajero en sesión"));
         }
 
-        return turnoCajaRepository.findAllByOrderByFechaAperturaDesc().stream()
-                .filter(t -> EstadoTurnoCaja.ABIERTO.equals(t.getEstado()))
-                .findFirst()
-                .orElseThrow(() -> new ReglaNegocioException("No se encontró ningún turno de caja ABIERTO en el sistema para asociar la venta"));
+        throw new AccessDeniedException("Se requiere un usuario autenticado o un turno de caja explícito.");
     }
 
     private VentaResponseDTO mapToResponseDTO(Venta v, List<Ticket> tickets) {
@@ -749,20 +795,14 @@ public class VentaServiceImpl implements VentaService {
     }
 
     private int resolverDuracionMinutos(DetalleVenta d, Map<Long, Integer> duracionesTarifas) {
-        Atraccion a = d.getAtraccion();
-        int base = a != null && a.getDuracionMinutosBase() != null && a.getDuracionMinutosBase() > 0
-                ? a.getDuracionMinutosBase() : 15;
-        if (d.getTarifaTiempoId() != null) {
-            Integer cached = duracionesTarifas.get(d.getTarifaTiempoId());
-            if (cached != null) {
-                return cached;
-            }
-            if (tarifaTiempoRepository != null) {
-                return tarifaTiempoRepository.findById(d.getTarifaTiempoId())
-                        .map(TarifaTiempo::getDuracionMinutos).orElse(base);
-            }
+        if (d != null && d.getTarifaTiempoId() != null && !duracionesTarifas.containsKey(d.getTarifaTiempoId())
+                && tarifaTiempoRepository != null) {
+            int duracionTarifa = tarifaTiempoRepository.findById(d.getTarifaTiempoId())
+                    .map(TarifaTiempo::getDuracionMinutos)
+                    .orElse(resolverTarifa().resolverDuracionBase(d.getAtraccion()));
+            return duracionTarifa;
         }
-        return base;
+        return resolverTarifa().resolverDuracionMinutosDetalle(d, duracionesTarifas);
     }
 
     private TicketResponseDTO mapTicketToDTO(Ticket t) {

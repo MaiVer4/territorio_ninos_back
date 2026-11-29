@@ -131,7 +131,7 @@ class AuditoriaOperacionServiceTest {
     @DisplayName("Debe consultar timeline cronológico por UUID de boleta (HU-38.03, HU-38.05)")
     void testConsultarTimelinePorUuid() {
         when(ticketRepository.findByUuidCodigo(ticketUuid)).thenReturn(Optional.of(ticket));
-        when(usuarioRepository.findById(5L)).thenReturn(Optional.of(operario));
+        when(usuarioRepository.findAllById(any())).thenReturn(List.of(operario));
 
         AuditoriaTicket ev1 = AuditoriaTicket.builder()
                 .id(1L)
@@ -153,7 +153,7 @@ class AuditoriaOperacionServiceTest {
                 .fechaEvento(LocalDateTime.now().minusMinutes(30))
                 .build();
 
-        when(auditoriaTicketRepository.findByTicketUuidOrderByFechaEventoAsc(ticketUuid))
+        when(auditoriaTicketRepository.findByTicketUuidInOrderByFechaEventoAsc(List.of(ticketUuid)))
                 .thenReturn(List.of(ev1, ev2));
 
         List<TimelineTicketDTO> timelines = auditoriaOperacionService.consultarTimelinePorCriterio(ticketUuid.toString());
@@ -172,9 +172,9 @@ class AuditoriaOperacionServiceTest {
     @Test
     @DisplayName("Debe consultar boletas por documento del acudiente (HU-38.05)")
     void testConsultarTimelinePorDocumentoAcudiente() {
-        when(ticketRepository.findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc("987654321"))
+        when(ticketRepository.findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc(eq("987654321"), any()))
                 .thenReturn(List.of(ticket));
-        when(auditoriaTicketRepository.findByTicketUuidOrderByFechaEventoAsc(ticketUuid))
+        when(auditoriaTicketRepository.findByTicketUuidInOrderByFechaEventoAsc(List.of(ticketUuid)))
                 .thenReturn(List.of());
 
         List<TimelineTicketDTO> timelines = auditoriaOperacionService.consultarTimelinePorCriterio("987654321");
@@ -186,7 +186,7 @@ class AuditoriaOperacionServiceTest {
     @Test
     @DisplayName("Debe lanzar excepción si el criterio no retorna ningún ticket")
     void testConsultarTimelineNoEncontrado() {
-        when(ticketRepository.findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc("000000"))
+        when(ticketRepository.findByDetalleVentaVentaClienteNumeroDocumentoOrderByFechaEmisionDesc(eq("000000"), any()))
                 .thenReturn(List.of());
 
         assertThatThrownBy(() -> auditoriaOperacionService.consultarTimelinePorCriterio("000000"))
@@ -220,8 +220,13 @@ class AuditoriaOperacionServiceTest {
                 .duracionSegundos(1800)
                 .build();
 
-        when(logIncidentePausaRepository.findIncidentesConFiltros(any(), any(), any(), any()))
+        when(logIncidentePausaRepository.findIncidentesConFiltros(any(), any(), any(), any(), any()))
                 .thenReturn(List.of(logOperativo, logTecnico));
+        when(logIncidentePausaRepository.sumInactividadPorTipoPausa(any(), any(), any()))
+                .thenReturn(List.of(
+                        new Object[]{"OPERATIVA", 900L},
+                        new Object[]{"TECNICA", 1800L}
+                ));
 
         ResumenIncidentesAuditoriaDTO resumen = auditoriaOperacionService.consultarIncidentes(
                 LocalDateTime.now().minusDays(1),

@@ -4,6 +4,7 @@ import com.software.territoriodeninos.dto.AsignacionRequestDTO;
 import com.software.territoriodeninos.dto.AsignacionResponseDTO;
 import com.software.territoriodeninos.dto.ReasignacionRequestDTO;
 import com.software.territoriodeninos.service.AsignacionOperarioService;
+import com.software.territoriodeninos.util.PaginacionUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -51,8 +52,11 @@ public class AsignacionOperarioController implements AsignacionOperarioApi {
     @Override
     @GetMapping("/activas")
     @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'TAQUILLERO', 'OPERARIO', 'COORDINADOR')")
-    public ResponseEntity<List<AsignacionResponseDTO>> obtenerActivas() {
-        return ResponseEntity.ok(asignacionOperarioService.obtenerActivas());
+    public ResponseEntity<List<AsignacionResponseDTO>> obtenerActivas(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        return PaginacionUtil.responderPaginado(asignacionOperarioService.obtenerActivas(), page, size);
     }
 
     @Override
@@ -65,14 +69,22 @@ public class AsignacionOperarioController implements AsignacionOperarioApi {
     @Override
     @GetMapping("/atraccion/{atraccionId}/activas")
     @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'TAQUILLERO', 'OPERARIO', 'COORDINADOR')")
-    public ResponseEntity<List<AsignacionResponseDTO>> obtenerActivasPorAtraccion(@PathVariable Long atraccionId) {
-        return ResponseEntity.ok(asignacionOperarioService.obtenerActivasPorAtraccion(atraccionId));
+    public ResponseEntity<List<AsignacionResponseDTO>> obtenerActivasPorAtraccion(
+            @PathVariable Long atraccionId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        return PaginacionUtil.responderPaginado(asignacionOperarioService.obtenerActivasPorAtraccion(atraccionId), page, size);
     }
 
     @Override
     @GetMapping("/operario/{usuarioId}/historial")
     @PreAuthorize("hasRole('ADMINISTRADOR')")
-    public ResponseEntity<List<AsignacionResponseDTO>> obtenerHistorialPorOperario(@PathVariable Long usuarioId) {
-        return ResponseEntity.ok(asignacionOperarioService.obtenerHistorialPorOperario(usuarioId));
+    public ResponseEntity<List<AsignacionResponseDTO>> obtenerHistorialPorOperario(
+            @PathVariable Long usuarioId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        return PaginacionUtil.responderPaginado(asignacionOperarioService.obtenerHistorialPorOperario(usuarioId), page, size);
     }
 }

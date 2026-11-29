@@ -64,7 +64,10 @@ public interface OperacionApi {
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ColaAtraccionResponseDTO.class))),
         @ApiResponse(responseCode = "404", description = "Atracción no encontrada")
     })
-    ResponseEntity<ColaAtraccionResponseDTO> obtenerCola(@PathVariable Long atraccionId);
+    ResponseEntity<ColaAtraccionResponseDTO> obtenerCola(
+            @PathVariable Long atraccionId,
+            @Parameter(hidden = true) Authentication authentication
+    );
 
     @Operation(
         summary = "Pausar sesión de juego individual por contingencia",
@@ -158,7 +161,10 @@ public interface OperacionApi {
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = SincronizacionRelojResponseDTO.class))),
         @ApiResponse(responseCode = "404", description = "Atracción no encontrada")
     })
-    ResponseEntity<SincronizacionRelojResponseDTO> sincronizarReloj(@PathVariable Long atraccionId);
+    ResponseEntity<SincronizacionRelojResponseDTO> sincronizarReloj(
+            @PathVariable Long atraccionId,
+            @Parameter(hidden = true) Authentication authentication
+    );
 
     @Operation(
         summary = "Consultar métricas de aforo en tiempo real de una atracción",

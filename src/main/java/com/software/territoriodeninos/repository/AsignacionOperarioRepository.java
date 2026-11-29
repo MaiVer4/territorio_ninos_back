@@ -24,14 +24,7 @@ public interface AsignacionOperarioRepository extends JpaRepository<AsignacionOp
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"usuario", "usuario.rol", "atraccion"})
     Optional<AsignacionOperario> findByUsuarioIdAndEstado(Long usuarioId, EstadoAsignacion estado);
 
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"usuario", "usuario.rol", "atraccion"})
-    Optional<AsignacionOperario> findByUsuarioIdAndFechaAsignacionAndEstado(
-            Long usuarioId,
-            java.time.LocalDate fechaAsignacion,
-            EstadoAsignacion estado
-    );
-
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"usuario", "usuario.rol", "atraccion"})
+@org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"usuario", "usuario.rol", "atraccion"})
     Optional<AsignacionOperario> findFirstByUsuarioIdAndFechaAsignacionAndEstadoOrderByHoraInicioDesc(
             Long usuarioId,
             java.time.LocalDate fechaAsignacion,
@@ -49,4 +42,7 @@ public interface AsignacionOperarioRepository extends JpaRepository<AsignacionOp
 
     @Query("SELECT DISTINCT a.atraccion.id FROM AsignacionOperario a WHERE a.atraccion.id IN :atraccionIds AND a.estado = :estado")
     Set<Long> findAtraccionIdsConAsignacionEnEstado(@Param("atraccionIds") Collection<Long> atraccionIds, @Param("estado") EstadoAsignacion estado);
+
+    @Query("SELECT COUNT(a) > 0 FROM AsignacionOperario a WHERE LOWER(a.usuario.correo) = LOWER(:correo) AND a.atraccion.id = :atraccionId AND a.estado = com.software.territoriodeninos.util.EstadoAsignacion.ACTIVA")
+    boolean existsActivaByOperarioCorreoAndAtraccionId(@Param("correo") String correo, @Param("atraccionId") Long atraccionId);
 }

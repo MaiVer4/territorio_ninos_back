@@ -64,7 +64,7 @@ public record ClienteRequestDTO(
         if ((finalNombres == null || finalNombres.isBlank()) && nombreCompleto != null && !nombreCompleto.isBlank()) {
             String[] partes = nombreCompleto.trim().split("\\s+", 2);
             finalNombres = partes[0];
-            finalApellidos = partes.length > 1 ? partes[1] : ".";
+            finalApellidos = partes.length > 1 ? partes[1] : "N/A";
         }
 
         return new ClienteRequestDTO(

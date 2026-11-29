@@ -172,7 +172,7 @@ public class AuthServiceTest {
         }
 
         @Test
-        @DisplayName("Login con cuenta inactiva lanza CuentaInactivaException")
+        @DisplayName("Login con cuenta inactiva y clave correcta lanza CuentaInactivaException")
         void login_CuentaInactiva() {
             mockUsuario.setEstado(EstadoUsuario.INACTIVO);
             LoginRequestDTO request = LoginRequestDTO.builder()
@@ -183,11 +183,33 @@ public class AuthServiceTest {
             when(loginAttemptService.isBlocked("admin@test.com")).thenReturn(false);
             when(usuarioRepository.findByCorreo("admin@test.com"))
                     .thenReturn(Optional.of(mockUsuario));
+            when(passwordEncoder.matches("Password123", "hashedPass")).thenReturn(true);
 
             assertThrows(
                     com.software.territoriodeninos.exception.CuentaInactivaException.class,
                     () -> authService.login(request)
             );
+        }
+
+        @Test
+        @DisplayName("Login con cuenta inactiva y clave incorrecta no revela estado inactivo")
+        void login_CuentaInactivaConClaveIncorrecta_LanzaCredencialesInvalidas() {
+            mockUsuario.setEstado(EstadoUsuario.INACTIVO);
+            LoginRequestDTO request = LoginRequestDTO.builder()
+                    .correo("admin@test.com")
+                    .password("WrongPass")
+                    .build();
+
+            when(loginAttemptService.isBlocked("admin@test.com")).thenReturn(false);
+            when(usuarioRepository.findByCorreo("admin@test.com"))
+                    .thenReturn(Optional.of(mockUsuario));
+            when(passwordEncoder.matches("WrongPass", "hashedPass")).thenReturn(false);
+
+            assertThrows(
+                    CredencialesInvalidasException.class,
+                    () -> authService.login(request)
+            );
+            verify(loginAttemptService).loginFailed("admin@test.com");
         }
 
         @Test

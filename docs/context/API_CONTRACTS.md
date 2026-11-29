@@ -1,5 +1,5 @@
 # Contratos de API REST, Seguridad y WebSocket
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-20 (commit 38e2ee0).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-26 (commit 8d54cb8).
 
 ## 1. Configuración Global, Seguridad y Errores
 - **Context Path del Servidor:** `/territorioninos` (`server.port=8080`). Todas las rutas de controladores empiezan con `/api/...`, por lo que la URL completa en local es `http://localhost:8080/territorioninos/api/...`.
@@ -28,7 +28,7 @@
   - Tópicos emitidos por `OperacionWebSocketPublisher`:
     - `/topic/atraccion/{atraccionId}`, `/topic/operacion/dashboard` y `/topic/admin/dashboard`
   - Payload: `OperacionWebSocketEvent { tipo, atraccionId, sesionId, mensaje, sesion: SesionJuegoResponseDTO, colaActualizada: ColaAtraccionResponseDTO, timestamp }`
-  - Valores de `tipo`: `NUEVO_INGRESO`, `PAUSA`, `REANUDACION`, `PAUSA_GENERAL`, `ALERTA_PRE_EXPIRACION`, `COLA_ACTUALIZADA`, `TIEMPO_EXPIRADO`, `SESION_FINALIZADA`.
+  - Valores de `tipo`: `NUEVO_INGRESO`, `PAUSA`, `REANUDACION`, `PAUSA_GENERAL`, `ALERTA_PRE_EXPIRACION`, `COLA_ACTUALIZADA`, `TIEMPO_EXPIRADO`, `SESION_FINALIZADA`, `ESTADO_ATRACCION_CAMBIADO`, `CONFIGURACION_ACTUALIZADA`.
 
 ---
 
@@ -69,7 +69,7 @@
 | Método | Ruta | Rol | Request | Response | Notas |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/configuracion` | `TODOS` | — | `200 ConfiguracionParqueDTO` | Crea config por defecto si la tabla está vacía. |
-| `PUT` | `/api/configuracion` | `ADMIN` | `ConfiguracionParqueDTO` | `200 ConfiguracionParqueDTO` | Actualiza NIT, razón social, IVA, papel (`58`/`80`), gracia. |
+| `PUT` | `/api/configuracion` | `ADMIN` | `ConfiguracionParqueDTO` | `200 ConfiguracionParqueDTO` | Actualiza NIT, razón social, IVA, papel (`58`/`80`), gracia; preserva `pieTicketLegal` existente si llega vacío/nulo. |
 
 ### 2.5 Atracciones y Tarifas (`AtraccionController`, `TarifaTiempoController`, `TarifaEventoController`)
 | Método | Ruta (incluye alias) | Rol | Request | Response | Notas |
@@ -179,8 +179,22 @@
 | Método | Ruta | Rol | Request | Response | Notas / Errores |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/tienda/catalogo` | PÚBLICO | — | `200 List<CatalogoAtraccionOnlineDTO>` | Retorna solo atracciones `ACTIVO` (queries batch sin N+1) con tarifas vigentes, cupos libres, ocupación, próximo ingreso estimado y `porcentajeImpuesto` configurado. |
-| `POST` | `/api/tienda/comprar` | PÚBLICO | `CompraOnlineRequestDTO` | `201 CompraOnlineResponseDTO` | Checkout invitado con honeypot, validación estricta de pertenencia/vigencia de tarifa, métodos online permitidos y límites de cantidad; no sobrescribe PII de clientes existentes; emite boletas `PAGADO` y envía correo asíncrono tras commit. |
+| `POST` | `/api/tienda/comprar` | PÚBLICO | `CompraOnlineRequestDTO` | `201 CompraOnlineResponseDTO` | Checkout invitado con honeypot, política unificada de **IVA incluido**, validación estricta de pertenencia/vigencia de tarifa, métodos online permitidos y límites de cantidad; no sobrescribe PII de clientes existentes; emite boletas `PAGADO` y envía correo asíncrono tras commit. |
 | `GET` | `/api/tienda/mis-boletos` | PÚBLICO | Query `?documento=` (`identificador`) + `?correo=` o `?codigoOrden=` | `200 List<TicketOnlineDTO>` | Exige verificación en dos factores (documento + correo o código de orden) y retorna boletas activas (`PAGADO`, `EN_USO`, `PAUSADO`) del día con modalidad real resuelta en batch. |
+| `GET` | `/api/tienda/configuracion` | PÚBLICO | — | `200 TiendaConfigPublicaDTO` | Devuelve información comercial pública (horarios, Estadio Centenario, teléfono, redes, promo Miércoles 2x1 y % de anticipo). |
+| `GET` | `/api/tienda/alquileres/catalogo` | PÚBLICO | — | `200 List<PaqueteAlquilerDTO>` | Lista paquetes activos de Alquiler para Fiestas ordenados por `ordenVisual`. |
+| `POST` | `/api/tienda/alquileres/reservar` | PÚBLICO | `ReservaAlquilerRequestDTO` | `201 ReservaAlquilerResponseDTO` | Crea reserva o solicitud de cotización con cálculo en servidor de anticipo/total, flags de transporte/ítems y envío de correo tras commit. |
+| `GET` | `/api/tienda/alquileres/consultar` | PÚBLICO | `?codigoReserva=&documento=` | `200 ReservaAlquilerResponseDTO` | Consulta el estado y desglose de una reserva por código y documento del titular. |
+
+### 2.14 Administración Tienda y Alquileres (`AlquilerAdminController` — `/api/admin/alquileres`)
+| Método | Ruta | Rol | Request | Response | Notas |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/admin/alquileres/paquetes` | `ADMIN` | — | `200 List<PaqueteAlquilerDTO>` | Lista todos los paquetes de alquiler (activos e inactivos). |
+| `POST` | `/api/admin/alquileres/paquetes` | `ADMIN` | `PaqueteAlquilerRequestDTO` | `201 PaqueteAlquilerDTO` | Crea un nuevo paquete de alquiler (`409` si código duplicado). |
+| `PUT` | `/api/admin/alquileres/paquetes/{id}` | `ADMIN` | `PaqueteAlquilerRequestDTO` | `200 PaqueteAlquilerDTO` | Edita un paquete existente. |
+| `PATCH` | `/api/admin/alquileres/paquetes/{id}/activo` | `ADMIN` | Query `?activo=` | `200 PaqueteAlquilerDTO` | Activa o desactiva un paquete en el catálogo público. |
+| `GET` | `/api/admin/alquileres/reservas` | `ADMIN` | Query `?estado=` (opc.) | `200 List<ReservaAlquilerResponseDTO>` | Lista reservas de fiestas ordenadas por fecha descendente. |
+| `PATCH` | `/api/admin/alquileres/reservas/{id}` | `ADMIN` | `ReservaAlquilerAdminUpdateDTO` | `200 ReservaAlquilerResponseDTO` | Actualiza estado, total estimado/pagado (recalculando saldo) y notas internas. |
 
 ---
 
@@ -235,3 +249,12 @@
   - `InicioSesionRequestDTO`: `{ uuidTicket: UUID (@JsonAlias("ticketUuid","ticket_uuid")), atraccionId: Long, timestamp?: LocalDateTime }`
   - `SesionJuegoResponseDTO`: `{ sesionId, ticketUuid, atraccionId, atraccionNombre, menorId, menorNombre, menorEdad, acudienteNombre, acudienteTelefono, acudienteDocumento, operarioNombre, operarioCorreo, horaInicio, horaFin, duracionSegundos, segundosRestantes, tiempoRestantePausa, fechaPausa, estadoSesion, segundosExceso, intentosTotales, intentosRestantes, alertaPreExpiracion, tiempoExpirado }`
   - `RotacionAtraccionDTO`: `{ atraccionId, nombreAtraccion, nombre (alias), tipoAtraccion, tipo (alias), capacidadMaxima, cantidadTotalUsos, volumenVisitas (alias), ingresosBrutos, tiempoPromedioMinutos, porcentajeOcupacion, ocupacionPromedioPorcentaje (alias), horaMayorAfluencia }`
+  - `ReporteGraficosDTO`: `{ ventasPorHora: List<VentaPorHoraDTO>, evolucionSemanal: List<EvolucionSemanalDTO>, evolucionMensual: List<EvolucionMensualDTO> }` (`EvolucionMensualDTO = { etiquetaSemana, ingresosCop }`)
+
+## 4. Remediación Fases 1–5 (2026-11-26)
+- **Paginación opcional (compatible):** `page` (≥0) y `size` (1–200) en `GET /api/tickets/buscar`, `GET /api/turnos`, `GET /api/reportes/turnos`, `GET /api/reportes/rotacion-atracciones`, `GET /api/usuarios`, `GET /api/usuarios/rol/{rol}`, `GET /api/reportes-atraccion`, `GET /api/asignaciones/activas`, `/atraccion/{id}/activas`, `/operario/{id}/historial`. Sin parámetros → lista completa. Siempre responde cabecera `X-Total-Count`; con paginación además `X-Page-Number`, `X-Page-Size` (`util/PaginacionUtil`).
+- **Búsqueda por documento** (`/api/tickets/buscar`, `/api/auditoria/tickets/{criterio}`) acotada a los 200 tickets más recientes.
+- **Tienda pública:** cabecera `Idempotency-Key` (≤100), rate limit → HTTP `429`; con `app.tienda.pago-simulado-habilitado=false` la compra queda `PENDIENTE` y se confirma por `POST /api/tienda/pagos/webhook` con firma HMAC-SHA256.
+- **Seguridad:** CORS/WS centralizado (`CorsOriginsResolver`), cabeceras expuestas en CORS (`X-Total-Count`, `X-Page-Number`, `X-Page-Size`), Swagger desactivado salvo `SWAGGER_ENABLED`/perfil `dev`, STOMP deny-by-default.
+- **Tienda pública configuración y alquileres:** `GET /api/tienda/configuracion` (`TiendaConfigPublicaDTO`), `GET /api/tienda/alquileres/catalogo`, `POST /api/tienda/alquileres/reservar`, `GET /api/tienda/alquileres/consultar`.
+- **Administración de alquileres (`AlquilerAdminController`, `ADMINISTRADOR`):** `GET/POST/PUT /api/admin/alquileres/paquetes`, `PATCH /api/admin/alquileres/paquetes/{id}/activo`, `GET /api/admin/alquileres/reservas`, `PATCH /api/admin/alquileres/reservas/{id}`.

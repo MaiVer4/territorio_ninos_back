@@ -40,16 +40,11 @@ class EstadisticasReporteServiceTest {
     @Test
     @DisplayName("Debe agregar horas pico en 12 franjas horarias entre 08:00 y 20:00 (HU-40.02)")
     void testObtenerHorasPico() {
-        LocalDateTime h10 = LocalDateTime.now().withHour(10).withMinute(15);
-        LocalDateTime h10b = LocalDateTime.now().withHour(10).withMinute(45);
-        LocalDateTime h16 = LocalDateTime.now().withHour(16).withMinute(30);
-
         List<Object[]> mockHoras = new ArrayList<>();
-        mockHoras.add(new Object[]{1L, h10});
-        mockHoras.add(new Object[]{1L, h10b});
-        mockHoras.add(new Object[]{1L, h16});
+        mockHoras.add(new Object[]{10, 2L});
+        mockHoras.add(new Object[]{16, 1L});
 
-        when(sesionJuegoRepository.findHorasInicioPorPeriodo(any(), any()))
+        when(sesionJuegoRepository.countSesionesPorHoraEnPeriodo(any(), any()))
                 .thenReturn(mockHoras);
 
         GraficoTendenciaDTO grafico = estadisticasReporteService.obtenerHorasPico(null, null);
@@ -99,27 +94,49 @@ class EstadisticasReporteServiceTest {
     @Test
     @DisplayName("Debe generar la evolución diaria de ingresos en los últimos 7 días (HU-40.04)")
     void testObtenerEvolucionIngresosUltimos7Dias() {
-        Venta vHoy = Venta.builder()
-                .id(1L)
-                .fechaVenta(LocalDateTime.now())
-                .montoTotal(new BigDecimal("50000.00"))
-                .estadoVenta(EstadoVenta.PAGADO)
-                .build();
+        LocalDate hoy = LocalDate.now();
+        LocalDate ayer = hoy.minusDays(1);
+        List<Object[]> mockDiario = new ArrayList<>();
+        mockDiario.add(new Object[]{hoy.getYear(), hoy.getMonthValue(), hoy.getDayOfMonth(), new BigDecimal("50000.00"), 1L});
+        mockDiario.add(new Object[]{ayer.getYear(), ayer.getMonthValue(), ayer.getDayOfMonth(), new BigDecimal("30000.00"), 1L});
 
-        Venta vAyer = Venta.builder()
-                .id(2L)
-                .fechaVenta(LocalDateTime.now().minusDays(1))
-                .montoTotal(new BigDecimal("30000.00"))
-                .estadoVenta(EstadoVenta.COMPLETADA)
-                .build();
-
-        when(ventaRepository.findByFechaVentaBetweenOrderByFechaVentaDesc(any(), any()))
-                .thenReturn(List.of(vHoy, vAyer));
+        when(ventaRepository.sumVentasDiariasPorRango(any(), any()))
+                .thenReturn(mockDiario);
 
         GraficoTendenciaDTO grafico = estadisticasReporteService.obtenerEvolucionIngresosUltimos7Dias();
 
         assertThat(grafico).isNotNull();
         assertThat(grafico.dataset().puntos()).hasSize(7);
         assertThat(grafico.totalAcumulado()).isEqualTo(80000.0);
+    }
+
+    @Test
+    @DisplayName("obtenerDatosGraficos - Calcula evolucionMensual real por semanas del mes sin pesos fabricados")
+    void testObtenerDatosGraficos_EvolucionMensualReal() {
+        LocalDate hoy = LocalDate.now();
+        List<Object[]> mockDiario = new ArrayList<>();
+        mockDiario.add(new Object[]{hoy.getYear(), hoy.getMonthValue(), 2, new BigDecimal("45000.00"), 1L});
+        mockDiario.add(new Object[]{hoy.getYear(), hoy.getMonthValue(), Math.min(18, hoy.lengthOfMonth()), new BigDecimal("30000.00"), 1L});
+
+        List<Object[]> mockHoras = new ArrayList<>();
+        mockHoras.add(new Object[]{10, new BigDecimal("45000.00"), 1L});
+        mockHoras.add(new Object[]{14, new BigDecimal("30000.00"), 1L});
+
+        when(ventaRepository.sumVentasPorHoraEnRango(any(), any()))
+                .thenReturn(mockHoras);
+        when(ventaRepository.sumVentasDiariasPorRango(any(), any()))
+                .thenReturn(mockDiario);
+        when(ventaRepository.sumVentasPorMetodoPago(any(), any()))
+                .thenReturn(List.of());
+
+        var graficos = estadisticasReporteService.obtenerDatosGraficos("ESTE_MES", null, null);
+
+        assertThat(graficos.evolucionMensual()).hasSize(4);
+        assertThat(graficos.evolucionMensual().get(0).etiquetaSemana()).isEqualTo("Sem 1");
+        assertThat(graficos.evolucionMensual().get(0).ingresosCop()).isEqualByComparingTo("45000.00");
+        assertThat(graficos.evolucionMensual().get(0).afluencia()).isEqualTo(1L);
+        assertThat(graficos.evolucionMensual().get(1).ingresosCop()).isEqualByComparingTo("0");
+        assertThat(graficos.evolucionMensual().get(2).ingresosCop()).isEqualByComparingTo("30000.00");
+        assertThat(graficos.evolucionMensual().get(3).ingresosCop()).isEqualByComparingTo("0");
     }
 }

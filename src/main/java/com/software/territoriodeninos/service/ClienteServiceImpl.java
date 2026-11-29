@@ -167,10 +167,9 @@ public class ClienteServiceImpl implements ClienteService {
         if (menorDTO == null) {
             throw new ReglaNegocioException("La edad del menor debe estar comprendida entre 1 y 17 años.");
         }
-        Integer edad = menorDTO.edad();
-        if (edad == null && menorDTO.fechaNacimiento() != null) {
-            edad = Period.between(menorDTO.fechaNacimiento(), LocalDate.now()).getYears();
-        }
+        Integer edad = menorDTO.fechaNacimiento() != null
+                ? Period.between(menorDTO.fechaNacimiento(), LocalDate.now()).getYears()
+                : menorDTO.edad();
         if (edad == null || edad < 1 || edad > 17) {
             throw new ReglaNegocioException("La edad del menor debe estar comprendida entre 1 y 17 años.");
         }

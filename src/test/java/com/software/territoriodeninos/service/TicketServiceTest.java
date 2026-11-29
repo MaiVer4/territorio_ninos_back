@@ -146,7 +146,7 @@ class TicketServiceTest {
                 .duracionMinutos(30)
                 .build();
 
-        when(ticketRepository.buscarPorDocumentoAcudiente("1098765432")).thenReturn(List.of(ticket));
+        when(ticketRepository.buscarPorDocumentoAcudiente(eq("1098765432"), any())).thenReturn(List.of(ticket));
         when(tarifaTiempoRepository.findAllById(Set.of(50L))).thenReturn(List.of(tarifaTiempo));
 
         List<TicketConsultaDTO> resultados = ticketService.buscarTickets("1098765432");
@@ -156,17 +156,18 @@ class TicketServiceTest {
         assertEquals(uuid, resultados.get(0).uuidCodigo());
         assertEquals(30, resultados.get(0).minutosContratados());
 
-        verify(ticketRepository).buscarPorDocumentoAcudiente("1098765432");
+        verify(ticketRepository).buscarPorDocumentoAcudiente(eq("1098765432"), any());
     }
 
     @Test
-    @DisplayName("buscarTickets - Criterio es tarifa MINUTO_BASE asigna cantidad de minutos del detalle")
-    void buscarTickets_tarifaMinutoBase_asignaCantidadComoMinutos() {
+    @DisplayName("buscarTickets - Criterio es tarifa MINUTO_BASE asigna duracionMinutosBase de la atracción")
+    void buscarTickets_tarifaMinutoBase_asignaDuracionBaseComoMinutos() {
+        atraccion.setDuracionMinutosBase(20);
         detalleVenta.setTipoTarifa(TipoTarifa.MINUTO_BASE);
         detalleVenta.setTarifaTiempoId(null);
-        detalleVenta.setCantidad(20);
+        detalleVenta.setCantidad(2);
 
-        when(ticketRepository.buscarPorDocumentoAcudiente("1098765432")).thenReturn(List.of(ticket));
+        when(ticketRepository.buscarPorDocumentoAcudiente(eq("1098765432"), any())).thenReturn(List.of(ticket));
 
         List<TicketConsultaDTO> resultados = ticketService.buscarTickets("1098765432");
 
@@ -188,7 +189,7 @@ class TicketServiceTest {
     @Test
     @DisplayName("buscarTickets - Retorna lista vacía si no existen tickets para el criterio")
     void buscarTickets_noEncontrado_retornaListaVacia() {
-        when(ticketRepository.buscarPorDocumentoAcudiente("999999999")).thenReturn(List.of());
+        when(ticketRepository.buscarPorDocumentoAcudiente(eq("999999999"), any())).thenReturn(List.of());
 
         List<TicketConsultaDTO> resultados = ticketService.buscarTickets("999999999");
 

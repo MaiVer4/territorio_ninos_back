@@ -6,7 +6,9 @@ import com.software.territoriodeninos.entity.Atraccion;
 import com.software.territoriodeninos.entity.TarifaEvento;
 import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
+import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.AtraccionRepository;
+import com.software.territoriodeninos.repository.DetalleVentaRepository;
 import com.software.territoriodeninos.repository.TarifaEventoRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +30,9 @@ public class TarifaEventoServiceImpl implements TarifaEventoService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @org.springframework.context.annotation.Lazy
     private AtraccionService atraccionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DetalleVentaRepository detalleVentaRepository;
 
     @Override
     public TarifaEventoResponseDTO crear(TarifaEventoRequestDTO request) {
@@ -104,11 +109,14 @@ public class TarifaEventoServiceImpl implements TarifaEventoService {
 
     @Override
     public void eliminar(Long id) {
-        tarifaEventoRepository.delete(findTarifa(id));
+        TarifaEvento tarifa = findTarifa(id);
+        boolean enUso = detalleVentaRepository != null && detalleVentaRepository.existsByTarifaEventoId(id);
+        tarifa.setActivo(false);
+        tarifaEventoRepository.save(tarifa);
         if (atraccionService != null) {
             atraccionService.invalidarCacheCatalogo();
         }
-        log.info("Tarifa de evento con ID {} eliminada", id);
+        log.info("Tarifa de evento con ID {} desactivada lógicamente{}", id, enUso ? " (referenciada en ventas)" : "");
     }
 
     private Atraccion findAtraccion(Long id) {
@@ -128,13 +136,13 @@ public class TarifaEventoServiceImpl implements TarifaEventoService {
 
     private void validarPrecio(BigDecimal precio) {
         if (precio == null || precio.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("El precio debe ser mayor a 0");
+            throw new ReglaNegocioException("El precio debe ser mayor a 0");
         }
     }
 
     private void validarIntentos(Integer intentos) {
         if (intentos == null || intentos < 1) {
-            throw new IllegalArgumentException("El número de intentos debe ser al menos 1");
+            throw new ReglaNegocioException("El número de intentos debe ser al menos 1");
         }
     }
 

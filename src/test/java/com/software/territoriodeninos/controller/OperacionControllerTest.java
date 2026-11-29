@@ -355,7 +355,7 @@ class OperacionControllerTest {
                 LocalDateTime.now()
         );
 
-        when(operacionService.obtenerCola(1L)).thenReturn(colaDTO);
+        when(operacionService.obtenerCola(eq(1L), any())).thenReturn(colaDTO);
 
         mockMvc.perform(get("/api/operacion/cola/{atraccionId}", 1L))
                 .andExpect(status().isOk())
@@ -366,7 +366,7 @@ class OperacionControllerTest {
                 .andExpect(jsonPath("$.ocupacionActiva", is(1)))
                 .andExpect(jsonPath("$.cuposDisponibles", is(19)));
 
-        verify(operacionService).obtenerCola(1L);
+        verify(operacionService).obtenerCola(eq(1L), any());
     }
 
     @Test
@@ -609,7 +609,7 @@ class OperacionControllerTest {
                 colaDTO
         );
 
-        when(operacionService.sincronizarReloj(1L)).thenReturn(syncDTO);
+        when(operacionService.sincronizarReloj(eq(1L), any())).thenReturn(syncDTO);
 
         mockMvc.perform(get("/api/operacion/sincronizar/{atraccionId}", 1L))
                 .andExpect(status().isOk())
@@ -618,11 +618,11 @@ class OperacionControllerTest {
                 .andExpect(jsonPath("$.serverEpochMillis").isNumber())
                 .andExpect(jsonPath("$.colaActualizada").exists());
 
-        verify(operacionService).sincronizarReloj(1L);
+        verify(operacionService).sincronizarReloj(eq(1L), any());
     }
 
     @Test
-    @DisplayName("POST /api/operacion/escanear - Trunca IP de cliente cuando X-Forwarded-For excede 64 caracteres (P1-5)")
+    @DisplayName("POST /api/operacion/escanear - Ignora X-Forwarded-For falso y trunca remoteAddr si excede 64 caracteres")
     void escanearTicket_ipLarga_truncaAMaximo64Caracteres() throws Exception {
         EscaneoQrRequestDTO request = new EscaneoQrRequestDTO(sampleUuid, 1L, LocalDateTime.now());
         String ipExtremadamenteLarga = "2001:0db8:85a3:0000:0000:8a2e:0370:7334:extra:padding:to:exceed:sixty:four:characters:in:length";
@@ -631,7 +631,11 @@ class OperacionControllerTest {
 
         mockMvc.perform(post("/api/operacion/escanear")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Forwarded-For", ipExtremadamenteLarga)
+                        .header("X-Forwarded-For", "1.2.3.4")
+                        .with(req -> {
+                            req.setRemoteAddr(ipExtremadamenteLarga);
+                            return req;
+                        })
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk());
 

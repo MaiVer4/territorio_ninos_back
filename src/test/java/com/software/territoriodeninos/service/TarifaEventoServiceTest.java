@@ -6,6 +6,7 @@ import com.software.territoriodeninos.entity.Atraccion;
 import com.software.territoriodeninos.entity.TarifaEvento;
 import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
+import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.AtraccionRepository;
 import com.software.territoriodeninos.repository.TarifaEventoRepository;
 import com.software.territoriodeninos.util.EstadoAtraccion;
@@ -88,7 +89,7 @@ class TarifaEventoServiceTest {
         TarifaEventoRequestDTO requestInvalido = new TarifaEventoRequestDTO(2L, 0, new BigDecimal("8000"), true);
         when(atraccionRepository.findById(2L)).thenReturn(Optional.of(atraccionMock));
 
-        assertThrows(IllegalArgumentException.class, () -> tarifaEventoService.crear(requestInvalido));
+        assertThrows(ReglaNegocioException.class, () -> tarifaEventoService.crear(requestInvalido));
         verify(tarifaEventoRepository, never()).save(any(TarifaEvento.class));
     }
 
@@ -98,7 +99,7 @@ class TarifaEventoServiceTest {
         TarifaEventoRequestDTO requestInvalido = new TarifaEventoRequestDTO(2L, 2, BigDecimal.ZERO, true);
         when(atraccionRepository.findById(2L)).thenReturn(Optional.of(atraccionMock));
 
-        assertThrows(IllegalArgumentException.class, () -> tarifaEventoService.crear(requestInvalido));
+        assertThrows(ReglaNegocioException.class, () -> tarifaEventoService.crear(requestInvalido));
         verify(tarifaEventoRepository, never()).save(any(TarifaEvento.class));
     }
 
@@ -140,12 +141,14 @@ class TarifaEventoServiceTest {
     }
 
     @Test
-    @DisplayName("HU-09: Eliminar tarifa de evento exitosamente")
+    @DisplayName("HU-09: Eliminar tarifa de evento desactiva lógicamente")
     void eliminar_Exito() {
         when(tarifaEventoRepository.findById(20L)).thenReturn(Optional.of(tarifaMock));
 
         tarifaEventoService.eliminar(20L);
 
-        verify(tarifaEventoRepository).delete(tarifaMock);
+        assertFalse(tarifaMock.getActivo());
+        verify(tarifaEventoRepository).save(tarifaMock);
+        verify(tarifaEventoRepository, never()).delete(any());
     }
 }

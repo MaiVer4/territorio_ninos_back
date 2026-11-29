@@ -327,7 +327,8 @@ class VentaControllerTest {
                 MetodoPago.EFECTIVO, EstadoVenta.COMPLETADA, null, null, List.of()
         );
 
-        when(ventaService.obtenerVentaPorId(100L)).thenReturn(responseDTO);
+        when(ventaService.obtenerVentaPorId(org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(responseDTO);
 
         mockMvc.perform(get("/api/ventas/100")
                         .accept(MediaType.APPLICATION_JSON))
@@ -335,7 +336,7 @@ class VentaControllerTest {
                 .andExpect(jsonPath("$.id", is(100)))
                 .andExpect(jsonPath("$.clienteNombre", is("Carlos Gómez")));
 
-        verify(ventaService).obtenerVentaPorId(100L);
+        verify(ventaService).obtenerVentaPorId(org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

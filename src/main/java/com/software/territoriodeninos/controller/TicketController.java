@@ -5,6 +5,7 @@ import com.software.territoriodeninos.dto.TicketConsultaDTO;
 import com.software.territoriodeninos.service.QrCodeService;
 import com.software.territoriodeninos.service.TicketPrintService;
 import com.software.territoriodeninos.service.TicketService;
+import com.software.territoriodeninos.util.PaginacionUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -33,9 +34,11 @@ public class TicketController implements TicketApi {
     @GetMapping("/buscar")
     @PreAuthorize("hasAnyRole('TAQUILLERO', 'OPERARIO', 'COORDINADOR', 'ADMINISTRADOR')")
     public ResponseEntity<List<TicketConsultaDTO>> buscarTickets(
-            @RequestParam(name = "criterio", required = false) String criterio
+            @RequestParam(name = "criterio", required = false) String criterio,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     ) {
-        return ResponseEntity.ok(ticketService.buscarTickets(criterio));
+        return PaginacionUtil.responderPaginado(ticketService.buscarTickets(criterio), page, size);
     }
 
     @Override
