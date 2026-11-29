@@ -75,11 +75,11 @@
 | Método | Ruta (incluye alias) | Rol | Request | Response | Notas |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/atracciones` | `ADMIN` | `AtraccionRequestDTO` | `201 AtraccionResponseDTO` | `409` si nombre duplicado. |
-| `GET` | `/api/atracciones` | `ADMIN, TAQ, COORD` | — | `200 List<AtraccionResponseDTO>` | Excluye `INACTIVO`. Incluye `ocupacionActiva` calculada en tiempo real. |
+| `GET` | `/api/atracciones` | `ADMIN, TAQ, COORD` | Query `?incluirInactivas=false` | `200 List<AtraccionResponseDTO>` | Por defecto excluye `INACTIVO`; con `?incluirInactivas=true` (solo `ADMIN`, `403` otros roles) incluye todos los estados. Incluye `ocupacionActiva`, `tieneOperarioAsignado` y `reportesAbiertos`. |
 | `GET` | `/api/atracciones/activas` | `TODOS` | — | `200 List<AtraccionResponseDTO>` | Solo `estado == ACTIVO`. |
 | `GET` | `/api/atracciones/{id}` | `TODOS` | Path `id` | `200 AtraccionResponseDTO` | |
 | `PUT` | `/api/atracciones/{id}` | `ADMIN` | `AtraccionRequestDTO` | `200 AtraccionResponseDTO` | |
-| `PATCH` | `/api/atracciones/{id}/estado` | `ADMIN, COORD` | Query `?estado=` | `200 AtraccionResponseDTO` | `ACTIVO`, `INACTIVO`, `MANTENIMIENTO`, `FUERA_DE_SERVICIO`. `COORD` solo puede alternar `ACTIVO` <-> `FUERA_DE_SERVICIO` (`403` en `INACTIVO`/`MANTENIMIENTO`). Difunde WS `ESTADO_ATRACCION_CAMBIADO` tras commit. |
+| `PATCH` | `/api/atracciones/{id}/estado` | `ADMIN, COORD` | Query `?estado=` | `200 AtraccionResponseDTO` | `ACTIVO`, `INACTIVO`, `MANTENIMIENTO`, `FUERA_DE_SERVICIO`. `ADMIN` puede cambiar entre los 4 estados de inmediato (aun con operarios o sesiones activas); `COORD` solo `ACTIVO` <-> `FUERA_DE_SERVICIO` (`403` en `INACTIVO`/`MANTENIMIENTO`). Difunde WS `ESTADO_ATRACCION_CAMBIADO` tras commit. |
 | `DELETE` | `/api/atracciones/{id}` | `ADMIN` | Path `id` | `204 No Content` | Bloquea si tiene ventas/sesiones históricas. |
 | `POST` | `/api/tarifas-tiempo` (o `/api/rates`) | `ADMIN` | `TarifaTiempoRequestDTO` | `201 TarifaTiempoResponseDTO` | `409` si `(atraccionId, duracionMinutos)` ya existe. |
 | `GET` | `/api/tarifas-tiempo/atraccion/{atraccionId}` (o `/attraction/{atraccionId}`) | `TODOS` | Path `atraccionId` | `200 List<TarifaTiempoResponseDTO>` | |
@@ -209,7 +209,7 @@
   - `ClienteResponseDTO`: `{ id, idCliente (alias), numeroDocumento, documento (alias), nombres, apellidos, nombreCompleto (calculado), telefono, correo, email (alias), fechaRegistro, menores: List<MenorDTO> }`
   - `MenorDTO`: `{ id (@JsonAlias("idMenor","id_menor")), idMenor (alias), numeroDocumento (@JsonAlias("documento","doc")), nombreCompleto (@JsonAlias("nombre")), fechaNacimiento (@JsonAlias("fechaNac")), edad (1..17) }`
 - **Atracciones, Tarifas y Asignaciones:**
-  - `AtraccionRequestDTO` / `AtraccionResponseDTO`: `{ id, nombre, descripcion, tarifaMinuto, estado, tipo (TipoAtraccion), capacidadMaxima, duracionMinutosBase, toleranciaMinutos, caidasLimite, edadMinima, edadMaxima, ocupacionActiva, fechaCreacion }`
+  - `AtraccionRequestDTO` / `AtraccionResponseDTO`: `{ id, nombre, descripcion, tarifaMinuto, estado, tipo (TipoAtraccion), capacidadMaxima, duracionMinutosBase, toleranciaMinutos, caidasLimite, edadMinima, edadMaxima, ocupacionActiva, tieneOperarioAsignado, reportesAbiertos, fechaCreacion }`
   - `CatalogoAtraccionVentaDTO`: `{ id, nombre, descripcion, tipo, estado, tarifaMinuto, duracionMinutosBase, toleranciaMinutos, caidasLimite, capacidadMaxima, ocupacionActual, ninosActivos (alias), aforoDisponible, tieneCupo (calculado), tieneOperarioAsignado, tarifasTiempo, tarifasEvento, horaProximoIngreso, ingresoTexto }`
   - `TarifaTiempoRequestDTO` / `ResponseDTO`: `{ id, atraccionId, nombreAtraccion, duracionMinutos (@JsonAlias("minutos")), precio, activo (@JsonAlias("vigente")), fechaCreacion }`
   - `TarifaEventoRequestDTO` / `ResponseDTO`: `{ id, atraccionId, nombreAtraccion, intentos, precio, activo (@JsonAlias("vigente")), fechaCreacion }`
