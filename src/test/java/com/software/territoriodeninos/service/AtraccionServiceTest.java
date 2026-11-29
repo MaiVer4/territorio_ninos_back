@@ -386,4 +386,18 @@ class AtraccionServiceTest {
         assertThrows(AccessDeniedException.class, () -> atraccionService.cambiarEstado(1L, "MANTENIMIENTO"));
         assertEquals(EstadoAtraccion.ACTIVO, atraccionMock.getEstado());
     }
+
+    @Test
+    void crear_conImagenUrlInvalida_lanzaReglaNegocioException() {
+        AtraccionRequestDTO malaUrl = new AtraccionRequestDTO(
+                "Tobogán", "Desc", new BigDecimal("500.00"),
+                com.software.territoriodeninos.util.TipoAtraccion.TEMPORIZADA,
+                10, 15, 2, null, 2, 10, "javascript:alert(1)"
+        );
+        when(atraccionRepository.existsByNombreIgnoreCase("Tobogán")).thenReturn(false);
+
+        assertThrows(com.software.territoriodeninos.exception.ReglaNegocioException.class,
+                () -> atraccionService.crear(malaUrl));
+        verify(atraccionRepository, never()).save(any());
+    }
 }

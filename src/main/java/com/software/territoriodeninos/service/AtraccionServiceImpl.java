@@ -21,6 +21,7 @@ import com.software.territoriodeninos.util.EstadoAsignacion;
 import com.software.territoriodeninos.util.EstadoAtraccion;
 import com.software.territoriodeninos.util.EstadoReporteAtraccion;
 import com.software.territoriodeninos.util.EstadoSesionJuego;
+import com.software.territoriodeninos.util.ImagenUrlValidator;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -375,21 +376,22 @@ public class AtraccionServiceImpl implements AtraccionService {
     }
 
     private String normalizarImagenUrl(String imagenUrl) {
-        if (imagenUrl == null || imagenUrl.isBlank()) {
-            return null;
-        }
-        return imagenUrl.trim();
+        return ImagenUrlValidator.normalizarYValidar(imagenUrl);
     }
 
-    private Map<Long, Integer> obtenerOcupacionActivaPorAtraccion(List<Atraccion> atracciones) {
-        if (sesionJuegoRepository == null || atracciones == null || atracciones.isEmpty()) {
-            return Collections.emptyMap();
+    private List<Long> extraerIds(List<Atraccion> atracciones) {
+        if (atracciones == null || atracciones.isEmpty()) {
+            return Collections.emptyList();
         }
-        List<Long> ids = atracciones.stream()
+        return atracciones.stream()
                 .map(Atraccion::getId)
                 .filter(Objects::nonNull)
                 .toList();
-        if (ids.isEmpty()) {
+    }
+
+    private Map<Long, Integer> obtenerOcupacionActivaPorAtraccion(List<Atraccion> atracciones) {
+        List<Long> ids = extraerIds(atracciones);
+        if (sesionJuegoRepository == null || ids.isEmpty()) {
             return Collections.emptyMap();
         }
         List<Object[]> rows = sesionJuegoRepository.countActivasPorAtraccionIds(
@@ -409,14 +411,8 @@ public class AtraccionServiceImpl implements AtraccionService {
     }
 
     private Set<Long> obtenerAtraccionesConOperario(List<Atraccion> atracciones) {
-        if (asignacionRepository == null || atracciones == null || atracciones.isEmpty()) {
-            return Collections.emptySet();
-        }
-        List<Long> ids = atracciones.stream()
-                .map(Atraccion::getId)
-                .filter(Objects::nonNull)
-                .toList();
-        if (ids.isEmpty()) {
+        List<Long> ids = extraerIds(atracciones);
+        if (asignacionRepository == null || ids.isEmpty()) {
             return Collections.emptySet();
         }
         Set<Long> res = asignacionRepository.findAtraccionIdsConAsignacionEnEstado(ids, EstadoAsignacion.ACTIVA);
@@ -424,14 +420,8 @@ public class AtraccionServiceImpl implements AtraccionService {
     }
 
     private Map<Long, Long> obtenerReportesAbiertosPorAtraccion(List<Atraccion> atracciones) {
-        if (reporteAtraccionRepository == null || atracciones == null || atracciones.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        List<Long> ids = atracciones.stream()
-                .map(Atraccion::getId)
-                .filter(Objects::nonNull)
-                .toList();
-        if (ids.isEmpty()) {
+        List<Long> ids = extraerIds(atracciones);
+        if (reporteAtraccionRepository == null || ids.isEmpty()) {
             return Collections.emptyMap();
         }
         List<Object[]> rows = reporteAtraccionRepository.countPendientesPorAtraccionIds(ids, EstadoReporteAtraccion.RESUELTO);
@@ -465,11 +455,7 @@ public class AtraccionServiceImpl implements AtraccionService {
     }
 
     private AtraccionResponseDTO mapSingleToDTO(Atraccion atraccion) {
-        List<Atraccion> lista = List.of(atraccion);
-        int ocupacion = obtenerOcupacionActivaPorAtraccion(lista).getOrDefault(atraccion.getId(), 0);
-        boolean tieneOperario = atraccion.getId() != null && obtenerAtraccionesConOperario(lista).contains(atraccion.getId());
-        long reportesAbiertos = obtenerReportesAbiertosPorAtraccion(lista).getOrDefault(atraccion.getId(), 0L);
-        return mapToDTO(atraccion, ocupacion, tieneOperario, reportesAbiertos);
+        return mapListToDTO(List.of(atraccion)).get(0);
     }
 
     private AtraccionResponseDTO mapToDTO(Atraccion atraccion) {
