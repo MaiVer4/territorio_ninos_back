@@ -8,6 +8,7 @@ import java.util.List;
 public interface AtraccionService {
     AtraccionResponseDTO crear(AtraccionRequestDTO request);
     List<AtraccionResponseDTO> obtenerTodas();
+    List<AtraccionResponseDTO> obtenerTodas(boolean incluirInactivas);
     List<AtraccionResponseDTO> obtenerActivas();
     AtraccionResponseDTO obtenerPorId(Long id);
     AtraccionResponseDTO actualizar(Long id, AtraccionRequestDTO request);

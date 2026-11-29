@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -33,4 +34,10 @@ public interface ReporteAtraccionRepository extends JpaRepository<ReporteAtracci
     Optional<ReporteAtraccion> findWithRelationsById(Long id);
 
     long countByAtraccionIdAndEstadoNotAndIdNot(Long atraccionId, EstadoReporteAtraccion estado, Long id);
+
+    @Query("SELECT r.atraccion.id, COUNT(r) FROM ReporteAtraccion r WHERE r.atraccion.id IN :atraccionIds AND r.estado <> :estadoResuelto GROUP BY r.atraccion.id")
+    List<Object[]> countPendientesPorAtraccionIds(
+            @Param("atraccionIds") Collection<Long> atraccionIds,
+            @Param("estadoResuelto") EstadoReporteAtraccion estadoResuelto
+    );
 }

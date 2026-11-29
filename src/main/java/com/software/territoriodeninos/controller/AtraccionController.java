@@ -29,7 +29,11 @@ public class AtraccionController implements AtraccionApi {
     @Override
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'TAQUILLERO', 'COORDINADOR')")
-    public ResponseEntity<List<AtraccionResponseDTO>> obtenerTodas() {
+    public ResponseEntity<List<AtraccionResponseDTO>> obtenerTodas(
+            @RequestParam(name = "incluirInactivas", defaultValue = "false") boolean incluirInactivas) {
+        if (incluirInactivas) {
+            return ResponseEntity.ok(atraccionService.obtenerTodas(true));
+        }
         return ResponseEntity.ok(atraccionService.obtenerTodas());
     }
 

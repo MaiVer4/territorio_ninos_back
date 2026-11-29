@@ -112,9 +112,13 @@ public class OperacionWebSocketPublisher {
     }
 
     public void publicarCambioEstadoAtraccion(Long atraccionId, String nombreAtraccion, String nuevoEstado) {
-        String mensaje = "FUERA_DE_SERVICIO".equals(nuevoEstado)
-                ? "La atracción '" + nombreAtraccion + "' fue marcada FUERA DE SERVICIO"
-                : "Estado de la atracción '" + nombreAtraccion + "' actualizado a " + nuevoEstado;
+        String mensaje = switch (nuevoEstado) {
+            case "FUERA_DE_SERVICIO" -> "La atracción '" + nombreAtraccion + "' fue marcada FUERA DE SERVICIO";
+            case "MANTENIMIENTO" -> "La atracción '" + nombreAtraccion + "' pasó a MANTENIMIENTO";
+            case "INACTIVO" -> "La atracción '" + nombreAtraccion + "' fue DESACTIVADA";
+            case "ACTIVO" -> "La atracción '" + nombreAtraccion + "' fue REACTIVADA y está operativa";
+            default -> "Estado de la atracción '" + nombreAtraccion + "' actualizado a " + nuevoEstado;
+        };
         OperacionWebSocketEvent evento = OperacionWebSocketEvent.crearCambioEstado(atraccionId, nuevoEstado, mensaje);
         difundir(atraccionId, evento);
     }

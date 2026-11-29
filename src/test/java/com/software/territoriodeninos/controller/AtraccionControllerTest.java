@@ -156,6 +156,37 @@ class AtraccionControllerTest {
         }
 
         @Test
+        @DisplayName("200 OK - Obtiene todas las atracciones incluyendo inactivas")
+        void testObtenerTodas_IncluirInactivas_Ok() throws Exception {
+            AtraccionResponseDTO inactiva = new AtraccionResponseDTO(
+                    2L, "Carrusel", "Inactivo", new BigDecimal("50.00"), "INACTIVO", LocalDateTime.now()
+            );
+            when(atraccionService.obtenerTodas(true)).thenReturn(List.of(mockResponseDTO, inactiva));
+
+            mockMvc.perform(get("/api/atracciones")
+                            .param("incluirInactivas", "true")
+                            .contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[1].estado", is("INACTIVO")));
+
+            verify(atraccionService, times(1)).obtenerTodas(true);
+        }
+
+        @Test
+        @DisplayName("403 Forbidden - Deniega incluirInactivas cuando no tiene rol ADMINISTRADOR")
+        void testObtenerTodas_IncluirInactivas_Forbidden() throws Exception {
+            when(atraccionService.obtenerTodas(true))
+                    .thenThrow(new AccessDeniedException("Solo el rol ADMINISTRADOR puede listar atracciones inactivas."));
+
+            mockMvc.perform(get("/api/atracciones")
+                            .param("incluirInactivas", "true")
+                            .contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.codigo", is(403)));
+        }
+
+        @Test
         @DisplayName("200 OK - Obtiene solo atracciones con estado ACTIVO")
         void testObtenerActivas_Ok() throws Exception {
             // Arrange

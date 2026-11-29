@@ -46,6 +46,12 @@ class AtraccionServiceTest {
     @Mock
     private com.software.territoriodeninos.repository.SesionJuegoRepository sesionJuegoRepository;
 
+    @Mock
+    private com.software.territoriodeninos.repository.ReporteAtraccionRepository reporteAtraccionRepository;
+
+    @Mock
+    private OperacionWebSocketPublisher webSocketPublisher;
+
     @InjectMocks
     private AtraccionServiceImpl atraccionService;
 
@@ -180,12 +186,84 @@ class AtraccionServiceTest {
     }
 
     @Test
-    void cambiarEstado_AMantenimientoConOperariosActivos_LanzaConflicto() {
+    void cambiarEstado_AMantenimientoConOperariosActivos_PermitidoYNotifica() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin@tdn.com", null,
+                        List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR")))
+        );
+        atraccionService.setWebSocketPublisher(webSocketPublisher);
         when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionMock));
-        when(asignacionRepository.existsByAtraccionIdAndEstado(atraccionMock.getId(),
-                com.software.territoriodeninos.util.EstadoAsignacion.ACTIVA)).thenReturn(true);
 
-        assertThrows(ConflictoException.class, () -> atraccionService.cambiarEstado(1L, "MANTENIMIENTO"));
+        AtraccionResponseDTO result = atraccionService.cambiarEstado(1L, "MANTENIMIENTO");
+
+        assertEquals("MANTENIMIENTO", result.estado());
+        verify(webSocketPublisher).publicarCambioEstadoAtraccion(1L, "Inflable", "MANTENIMIENTO");
+    }
+
+    @Test
+    void obtenerTodas_IncluirInactivasComoAdmin_RetornaTodosLosEstadosYMetadata() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin@tdn.com", null,
+                        List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR")))
+        );
+        atraccionService.setReporteAtraccionRepository(reporteAtraccionRepository);
+        Atraccion inactiva = Atraccion.builder()
+                .id(2L)
+                .nombre("Carrusel")
+                .tarifaMinuto(new BigDecimal("100.00"))
+                .estado(EstadoAtraccion.INACTIVO)
+                .fechaCreacion(LocalDateTime.now())
+                .build();
+        when(atraccionRepository.findAllByOrderByNombreAsc()).thenReturn(List.of(atraccionMock, inactiva));
+        when(asignacionRepository.findAtraccionIdsConAsignacionEnEstado(anyList(), any()))
+                .thenReturn(java.util.Set.of(1L));
+        when(reporteAtraccionRepository.countPendientesPorAtraccionIds(anyList(), any()))
+                .thenReturn(List.<Object[]>of(new Object[]{2L, 3L}));
+
+        List<AtraccionResponseDTO> result = atraccionService.obtenerTodas(true);
+
+        assertEquals(2, result.size());
+        assertTrue(result.get(0).tieneOperarioAsignado());
+        assertEquals(0L, result.get(0).reportesAbiertos());
+        assertFalse(result.get(1).tieneOperarioAsignado());
+        assertEquals(3L, result.get(1).reportesAbiertos());
+        assertEquals("INACTIVO", result.get(1).estado());
+    }
+
+    @Test
+    void obtenerTodas_IncluirInactivasComoCoordinador_LanzaAccessDenied() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("coord@tdn.com", null,
+                        List.of(new SimpleGrantedAuthority("ROLE_COORDINADOR")))
+        );
+
+        assertThrows(AccessDeniedException.class, () -> atraccionService.obtenerTodas(true));
+        verify(atraccionRepository, never()).findAllByOrderByNombreAsc();
+    }
+
+    @Test
+    void cambiarEstado_adminInactivaYReactiva_PublicaWebSocketYRetornaMetadata() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("admin@tdn.com", null,
+                        List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR")))
+        );
+        atraccionService.setWebSocketPublisher(webSocketPublisher);
+        atraccionService.setReporteAtraccionRepository(reporteAtraccionRepository);
+        when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionMock));
+        when(asignacionRepository.findAtraccionIdsConAsignacionEnEstado(anyList(), any()))
+                .thenReturn(java.util.Set.of(1L));
+        when(reporteAtraccionRepository.countPendientesPorAtraccionIds(anyList(), any()))
+                .thenReturn(List.<Object[]>of(new Object[]{1L, 2L}));
+
+        AtraccionResponseDTO inactivada = atraccionService.cambiarEstado(1L, "INACTIVO");
+        assertEquals("INACTIVO", inactivada.estado());
+        assertTrue(inactivada.tieneOperarioAsignado());
+        assertEquals(2L, inactivada.reportesAbiertos());
+        verify(webSocketPublisher).publicarCambioEstadoAtraccion(1L, "Inflable", "INACTIVO");
+
+        AtraccionResponseDTO reactivada = atraccionService.cambiarEstado(1L, "ACTIVO");
+        assertEquals("ACTIVO", reactivada.estado());
+        verify(webSocketPublisher).publicarCambioEstadoAtraccion(1L, "Inflable", "ACTIVO");
     }
 
     @Test

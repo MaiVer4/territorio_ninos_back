@@ -22,7 +22,9 @@ public interface AtraccionApi {
 
     @Operation(summary = "Obtener todas las atracciones")
     @ApiResponse(responseCode = "200", description = "Lista de atracciones obtenida")
-    ResponseEntity<List<AtraccionResponseDTO>> obtenerTodas();
+    ResponseEntity<List<AtraccionResponseDTO>> obtenerTodas(
+            @RequestParam(name = "incluirInactivas", defaultValue = "false") boolean incluirInactivas
+    );
 
     @Operation(summary = "Obtener atracciones activas")
     @ApiResponse(responseCode = "200", description = "Lista de atracciones activas obtenida")

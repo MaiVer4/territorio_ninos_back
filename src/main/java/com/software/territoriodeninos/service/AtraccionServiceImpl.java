@@ -12,11 +12,13 @@ import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
 import com.software.territoriodeninos.repository.AsignacionOperarioRepository;
 import com.software.territoriodeninos.repository.AtraccionRepository;
+import com.software.territoriodeninos.repository.ReporteAtraccionRepository;
 import com.software.territoriodeninos.repository.SesionJuegoRepository;
 import com.software.territoriodeninos.repository.TarifaEventoRepository;
 import com.software.territoriodeninos.repository.TarifaTiempoRepository;
 import com.software.territoriodeninos.util.EstadoAsignacion;
 import com.software.territoriodeninos.util.EstadoAtraccion;
+import com.software.territoriodeninos.util.EstadoReporteAtraccion;
 import com.software.territoriodeninos.util.EstadoSesionJuego;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
@@ -52,6 +54,9 @@ public class AtraccionServiceImpl implements AtraccionService {
     @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
     private OperacionWebSocketPublisher webSocketPublisher;
 
+    @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
+    private ReporteAtraccionRepository reporteAtraccionRepository;
+
     @Setter
     @Value("${app.catalogo.cache-ttl-ms:5000}")
     private long cacheTtlMs = 5000L;
@@ -81,29 +86,34 @@ public class AtraccionServiceImpl implements AtraccionService {
     @Override
     @Transactional(readOnly = true)
     public List<AtraccionResponseDTO> obtenerTodas() {
-        List<Atraccion> atracciones = atraccionRepository.findByEstadoNotOrderByNombreAsc(EstadoAtraccion.INACTIVO);
-        Map<Long, Integer> ocupacionPorAtraccion = obtenerOcupacionActivaPorAtraccion(atracciones);
-        return atracciones.stream()
-                .map(a -> mapToDTO(a, ocupacionPorAtraccion.getOrDefault(a.getId(), 0)))
-                .toList();
+        return obtenerTodas(false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AtraccionResponseDTO> obtenerTodas(boolean incluirInactivas) {
+        List<Atraccion> atracciones;
+        if (incluirInactivas) {
+            validarPermisoIncluirInactivas();
+            atracciones = atraccionRepository.findAllByOrderByNombreAsc();
+        } else {
+            atracciones = atraccionRepository.findByEstadoNotOrderByNombreAsc(EstadoAtraccion.INACTIVO);
+        }
+        return mapListToDTO(atracciones);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<AtraccionResponseDTO> obtenerActivas() {
         List<Atraccion> atracciones = atraccionRepository.findByEstado(EstadoAtraccion.ACTIVO);
-        Map<Long, Integer> ocupacionPorAtraccion = obtenerOcupacionActivaPorAtraccion(atracciones);
-        return atracciones.stream()
-                .map(a -> mapToDTO(a, ocupacionPorAtraccion.getOrDefault(a.getId(), 0)))
-                .toList();
+        return mapListToDTO(atracciones);
     }
 
     @Override
     @Transactional(readOnly = true)
     public AtraccionResponseDTO obtenerPorId(Long id) {
         Atraccion atraccion = findAtraccionById(id);
-        int ocupacion = obtenerOcupacionActivaPorAtraccion(List.of(atraccion)).getOrDefault(atraccion.getId(), 0);
-        return mapToDTO(atraccion, ocupacion);
+        return mapSingleToDTO(atraccion);
     }
 
     @Override
@@ -123,8 +133,7 @@ public class AtraccionServiceImpl implements AtraccionService {
 
         ejecutarDespuesDeCommit(this::invalidarCacheCatalogo);
         log.info("Atracción actualizada: {}", atraccion.getNombre());
-        int ocupacion = obtenerOcupacionActivaPorAtraccion(List.of(atraccion)).getOrDefault(atraccion.getId(), 0);
-        return mapToDTO(atraccion, ocupacion);
+        return mapSingleToDTO(atraccion);
     }
 
     @Override
@@ -134,10 +143,6 @@ public class AtraccionServiceImpl implements AtraccionService {
         try {
             EstadoAtraccion estado = EstadoAtraccion.fromString(nuevoEstado);
             validarPermisoTransicionEstado(estado);
-            // FUERA_DE_SERVICIO se permite de inmediato aunque haya operarios asignados o sesiones activas
-            if (estado != EstadoAtraccion.ACTIVO && estado != EstadoAtraccion.FUERA_DE_SERVICIO) {
-                verificarSinOperariosActivos(atraccion);
-            }
             atraccion.setEstado(estado);
             final Long atraccionId = atraccion.getId();
             final String atraccionNombre = atraccion.getNombre();
@@ -153,8 +158,7 @@ public class AtraccionServiceImpl implements AtraccionService {
             throw new ConflictoException("Estado de atracción inválido: " + nuevoEstado);
         }
 
-        int ocupacion = obtenerOcupacionActivaPorAtraccion(List.of(atraccion)).getOrDefault(atraccion.getId(), 0);
-        return mapToDTO(atraccion, ocupacion);
+        return mapSingleToDTO(atraccion);
     }
 
     @Override
@@ -163,7 +167,14 @@ public class AtraccionServiceImpl implements AtraccionService {
         verificarSinOperariosActivos(atraccion);
 
         atraccion.setEstado(EstadoAtraccion.INACTIVO);
-        invalidarCacheCatalogo();
+        final Long atraccionId = atraccion.getId();
+        final String atraccionNombre = atraccion.getNombre();
+        ejecutarDespuesDeCommit(() -> {
+            invalidarCacheCatalogo();
+            if (webSocketPublisher != null) {
+                webSocketPublisher.publicarCambioEstadoAtraccion(atraccionId, atraccionNombre, EstadoAtraccion.INACTIVO.name());
+            }
+        });
         log.info("Atracción {} marcada como inactiva", atraccion.getNombre());
     }
 
@@ -267,6 +278,18 @@ public class AtraccionServiceImpl implements AtraccionService {
 
     // --- Métodos Privados Auxiliares ---
 
+    private void validarPermisoIncluirInactivas() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth.getAuthorities() == null) {
+            return;
+        }
+        boolean esAdmin = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority()));
+        if (!esAdmin) {
+            throw new AccessDeniedException("Solo el rol ADMINISTRADOR puede listar atracciones inactivas.");
+        }
+    }
+
     private void validarPermisoTransicionEstado(EstadoAtraccion nuevoEstado) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || auth.getAuthorities() == null) {
@@ -358,11 +381,75 @@ public class AtraccionServiceImpl implements AtraccionService {
         return result;
     }
 
-    private AtraccionResponseDTO mapToDTO(Atraccion atraccion) {
-        return mapToDTO(atraccion, 0);
+    private Set<Long> obtenerAtraccionesConOperario(List<Atraccion> atracciones) {
+        if (asignacionRepository == null || atracciones == null || atracciones.isEmpty()) {
+            return Collections.emptySet();
+        }
+        List<Long> ids = atracciones.stream()
+                .map(Atraccion::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (ids.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<Long> res = asignacionRepository.findAtraccionIdsConAsignacionEnEstado(ids, EstadoAsignacion.ACTIVA);
+        return res != null ? res : Collections.emptySet();
     }
 
-    private AtraccionResponseDTO mapToDTO(Atraccion atraccion, Integer ocupacionActiva) {
+    private Map<Long, Long> obtenerReportesAbiertosPorAtraccion(List<Atraccion> atracciones) {
+        if (reporteAtraccionRepository == null || atracciones == null || atracciones.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> ids = atracciones.stream()
+                .map(Atraccion::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Object[]> rows = reporteAtraccionRepository.countPendientesPorAtraccionIds(ids, EstadoReporteAtraccion.RESUELTO);
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, Long> result = new HashMap<>();
+        for (Object[] row : rows) {
+            if (row != null && row.length >= 2 && row[0] instanceof Long atrId && row[1] instanceof Number count) {
+                result.put(atrId, count.longValue());
+            }
+        }
+        return result;
+    }
+
+    private List<AtraccionResponseDTO> mapListToDTO(List<Atraccion> atracciones) {
+        if (atracciones == null || atracciones.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<Long, Integer> ocupacionPorAtraccion = obtenerOcupacionActivaPorAtraccion(atracciones);
+        Set<Long> conOperario = obtenerAtraccionesConOperario(atracciones);
+        Map<Long, Long> reportesAbiertos = obtenerReportesAbiertosPorAtraccion(atracciones);
+        return atracciones.stream()
+                .map(a -> mapToDTO(
+                        a,
+                        ocupacionPorAtraccion.getOrDefault(a.getId(), 0),
+                        a.getId() != null && conOperario.contains(a.getId()),
+                        reportesAbiertos.getOrDefault(a.getId(), 0L)
+                ))
+                .toList();
+    }
+
+    private AtraccionResponseDTO mapSingleToDTO(Atraccion atraccion) {
+        List<Atraccion> lista = List.of(atraccion);
+        int ocupacion = obtenerOcupacionActivaPorAtraccion(lista).getOrDefault(atraccion.getId(), 0);
+        boolean tieneOperario = atraccion.getId() != null && obtenerAtraccionesConOperario(lista).contains(atraccion.getId());
+        long reportesAbiertos = obtenerReportesAbiertosPorAtraccion(lista).getOrDefault(atraccion.getId(), 0L);
+        return mapToDTO(atraccion, ocupacion, tieneOperario, reportesAbiertos);
+    }
+
+    private AtraccionResponseDTO mapToDTO(Atraccion atraccion) {
+        return mapToDTO(atraccion, 0, false, 0L);
+    }
+
+    private AtraccionResponseDTO mapToDTO(Atraccion atraccion, Integer ocupacionActiva, boolean tieneOperarioAsignado, long reportesAbiertos) {
         return new AtraccionResponseDTO(
                 atraccion.getId(),
                 atraccion.getNombre(),
@@ -377,7 +464,9 @@ public class AtraccionServiceImpl implements AtraccionService {
                 atraccion.getCaidasLimite(),
                 atraccion.getEdadMinima(),
                 atraccion.getEdadMaxima(),
-                ocupacionActiva != null ? ocupacionActiva : 0
+                ocupacionActiva != null ? ocupacionActiva : 0,
+                tieneOperarioAsignado,
+                reportesAbiertos
         );
     }
 
