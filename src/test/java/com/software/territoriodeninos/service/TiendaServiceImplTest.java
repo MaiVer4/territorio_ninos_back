@@ -196,6 +196,7 @@ class TiendaServiceImplTest {
         assertEquals("3101234567", clienteExistente.getTelefono());
         verify(clienteRepository, never()).save(any(Cliente.class));
         assertEquals(2, response.tickets().size());
+        assertEquals(EstadoVenta.PAGADO, response.estadoVenta());
         assertEquals("Lucas", response.tickets().get(0).menorNombre());
         verify(emailService, times(1)).enviarBoletasCompraOnline(any(), any(), any(), any(), any(), any(), any(), any());
         verify(auditoriaTicketRepository, times(1)).saveAll(argThat(lista -> {
@@ -487,6 +488,7 @@ class TiendaServiceImplTest {
 
         CompraOnlineResponseDTO ordenPendiente = tiendaService.procesarCompraOnline(req);
         assertTrue(ordenPendiente.tickets().isEmpty());
+        assertEquals(EstadoVenta.PENDIENTE, ordenPendiente.estadoVenta());
         verify(ticketRepository, never()).save(any());
         verify(ticketRepository, never()).saveAll(any());
         verifyNoInteractions(emailService);
@@ -514,6 +516,7 @@ class TiendaServiceImplTest {
 
         CompraOnlineResponseDTO confirmada = tiendaService.confirmarPagoWebhook(payload, hex.toString());
         assertEquals(1, confirmada.tickets().size());
+        assertEquals(EstadoVenta.PAGADO, confirmada.estadoVenta());
         verify(emailService, times(1)).enviarBoletasCompraOnline(any(), any(), any(), any(), any(), any(), any(), any());
     }
 

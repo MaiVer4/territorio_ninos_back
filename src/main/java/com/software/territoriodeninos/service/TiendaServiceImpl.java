@@ -494,7 +494,8 @@ public class TiendaServiceImpl implements TiendaService {
                     total,
                     request.metodoPago(),
                     ventaGuardada.getFechaVenta(),
-                    List.of()
+                    List.of(),
+                    EstadoVenta.PENDIENTE
             );
         }
 
@@ -518,7 +519,8 @@ public class TiendaServiceImpl implements TiendaService {
                 total,
                 request.metodoPago(),
                 ventaGuardada.getFechaVenta(),
-                ticketsEmitidos
+                ticketsEmitidos,
+                EstadoVenta.PAGADO
         );
     }
 
@@ -636,7 +638,8 @@ public class TiendaServiceImpl implements TiendaService {
                 venta.getMontoTotal(),
                 venta.getMetodoPago(),
                 venta.getFechaVenta(),
-                ticketsEmitidos
+                ticketsEmitidos,
+                EstadoVenta.PAGADO
         );
     }
 
@@ -810,7 +813,8 @@ public class TiendaServiceImpl implements TiendaService {
                 venta.getMontoTotal(),
                 venta.getMetodoPago(),
                 venta.getFechaVenta(),
-                ticketDTOs
+                ticketDTOs,
+                venta.getEstadoVenta()
         );
     }
 
