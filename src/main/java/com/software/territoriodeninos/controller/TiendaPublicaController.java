@@ -3,13 +3,8 @@ package com.software.territoriodeninos.controller;
 import com.software.territoriodeninos.dto.tienda.CatalogoAtraccionOnlineDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineRequestDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineResponseDTO;
-import com.software.territoriodeninos.dto.tienda.PaqueteAlquilerDTO;
-import com.software.territoriodeninos.dto.tienda.ReservaAlquilerRequestDTO;
-import com.software.territoriodeninos.dto.tienda.ReservaAlquilerResponseDTO;
 import com.software.territoriodeninos.dto.tienda.TicketOnlineDTO;
-import com.software.territoriodeninos.dto.tienda.TiendaConfigPublicaDTO;
 import com.software.territoriodeninos.security.TiendaRateLimitService;
-import com.software.territoriodeninos.service.AlquilerService;
 import com.software.territoriodeninos.service.TiendaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,9 +26,6 @@ import java.util.List;
 public class TiendaPublicaController {
 
     private final TiendaService tiendaService;
-
-    @Setter(onMethod_ = {@Autowired(required = false)})
-    private AlquilerService alquilerService;
 
     @Setter(onMethod_ = {@Autowired(required = false)})
     private TiendaRateLimitService rateLimitService;
@@ -91,45 +83,5 @@ public class TiendaPublicaController {
             throw new IllegalArgumentException("Debe proporcionar el correo electrónico o el código de orden para verificar la titularidad");
         }
         return ResponseEntity.ok(tiendaService.consultarBoletosActivos(doc, correo, codigoOrden));
-    }
-
-    @GetMapping("/configuracion")
-    @Operation(summary = "Obtener información pública del parque, horarios, redes y promoción vigente")
-    public ResponseEntity<TiendaConfigPublicaDTO> obtenerConfiguracionPublica() {
-        return ResponseEntity.ok(alquilerService.obtenerConfiguracionPublica());
-    }
-
-    @GetMapping("/alquileres/catalogo")
-    @Operation(summary = "Obtener catálogo público de paquetes de alquiler para fiestas")
-    public ResponseEntity<List<PaqueteAlquilerDTO>> obtenerCatalogoAlquileres() {
-        return ResponseEntity.ok(alquilerService.obtenerCatalogoPublico());
-    }
-
-    @PostMapping("/alquileres/reservar")
-    @Operation(summary = "Crear reserva o solicitud de cotización de alquiler para fiestas")
-    public ResponseEntity<ReservaAlquilerResponseDTO> crearReservaAlquiler(
-            @Valid @RequestBody ReservaAlquilerRequestDTO request,
-            HttpServletRequest httpRequest
-    ) {
-        if (rateLimitService != null) {
-            rateLimitService.verificarLimiteCompra(
-                    httpRequest != null ? httpRequest.getRemoteAddr() : null,
-                    request.documentoCliente()
-            );
-        }
-        return ResponseEntity.status(HttpStatus.CREATED).body(alquilerService.crearReservaPublica(request));
-    }
-
-    @GetMapping("/alquileres/consultar")
-    @Operation(summary = "Consultar reserva de alquiler por código de reserva y documento del cliente")
-    public ResponseEntity<ReservaAlquilerResponseDTO> consultarReservaAlquiler(
-            @RequestParam String codigoReserva,
-            @RequestParam String documento,
-            HttpServletRequest httpRequest
-    ) {
-        if (rateLimitService != null) {
-            rateLimitService.verificarLimiteConsultaBoletos(httpRequest != null ? httpRequest.getRemoteAddr() : null);
-        }
-        return ResponseEntity.ok(alquilerService.consultarReservaPublica(codigoReserva, documento));
     }
 }

@@ -1,6 +1,7 @@
 package com.software.territoriodeninos.util;
 
 import com.software.territoriodeninos.exception.ReglaNegocioException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -50,6 +51,14 @@ public final class PaginacionUtil {
         int pagina = validarPagina(page);
         int tamano = validarTamano(size, defaultSize > 0 ? Math.min(defaultSize, MAX_SIZE) : DEFAULT_SIZE);
         return sort != null ? PageRequest.of(pagina, tamano, sort) : PageRequest.of(pagina, tamano);
+    }
+
+    public static <T> ResponseEntity<List<T>> responderPage(Page<T> pagina) {
+        return ResponseEntity.ok()
+                .header("X-Total-Count", String.valueOf(pagina.getTotalElements()))
+                .header("X-Page-Number", String.valueOf(pagina.getNumber()))
+                .header("X-Page-Size", String.valueOf(pagina.getSize()))
+                .body(pagina.getContent());
     }
 
     private static int validarPagina(Integer page) {

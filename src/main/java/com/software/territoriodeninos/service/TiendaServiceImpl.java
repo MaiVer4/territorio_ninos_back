@@ -29,19 +29,8 @@ import java.util.*;
 @RequiredArgsConstructor
 public class TiendaServiceImpl implements TiendaService {
 
-    private static final List<EstadoSesionJuego> ESTADOS_SESION_ACTIVAS =
-            List.of(EstadoSesionJuego.EN_CURSO, EstadoSesionJuego.PAUSADA);
     private static final List<EstadoTicket> ESTADOS_TICKET_ACTIVOS =
             List.of(EstadoTicket.PAGADO, EstadoTicket.EN_USO, EstadoTicket.PAUSADO);
-    private static final Set<MetodoPago> METODOS_PAGO_ONLINE = EnumSet.of(
-            MetodoPago.NEQUI,
-            MetodoPago.PSE,
-            MetodoPago.TARJETA,
-            MetodoPago.TARJETA_DEBITO,
-            MetodoPago.TARJETA_CREDITO,
-            MetodoPago.DAVIPLATA,
-            MetodoPago.TRANSFERENCIA
-    );
 
     private final AtraccionRepository atraccionRepository;
     private final TarifaTiempoRepository tarifaTiempoRepository;
@@ -70,10 +59,26 @@ public class TiendaServiceImpl implements TiendaService {
     @Setter(onMethod_ = {@Autowired(required = false)})
     private TiendaWebhookHelper tiendaWebhookHelper;
 
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private TiendaCatalogoService tiendaCatalogoService;
+
     private final TiendaWebhookHelper webhookHelperFallback = new TiendaWebhookHelper();
 
     private TiendaWebhookHelper resolverWebhookHelper() {
         return tiendaWebhookHelper != null ? tiendaWebhookHelper : webhookHelperFallback;
+    }
+
+    private TiendaCatalogoService resolverCatalogoService() {
+        return tiendaCatalogoService != null
+                ? tiendaCatalogoService
+                : new TiendaCatalogoService(
+                        atraccionRepository,
+                        tarifaTiempoRepository,
+                        tarifaEventoRepository,
+                        configuracionParqueRepository,
+                        sesionJuegoRepository,
+                        estimadorIngresoService
+                );
     }
 
     @Setter
@@ -87,138 +92,7 @@ public class TiendaServiceImpl implements TiendaService {
     @Override
     @Transactional(readOnly = true)
     public List<CatalogoAtraccionOnlineDTO> obtenerCatalogoPublico() {
-        List<Atraccion> atracciones = atraccionRepository.findByEstadoInOrderByNombreAsc(
-                List.of(EstadoAtraccion.ACTIVO)
-        );
-        if (atracciones == null || atracciones.isEmpty()) {
-            return List.of();
-        }
-
-        List<Long> atraccionIds = atracciones.stream()
-                .map(Atraccion::getId)
-                .filter(Objects::nonNull)
-                .toList();
-
-        Map<Long, Integer> ocupacionPorAtraccion = new HashMap<>();
-        if (sesionJuegoRepository != null && !atraccionIds.isEmpty()) {
-            List<Object[]> conteos = sesionJuegoRepository.countActivasPorAtraccionIds(
-                    atraccionIds, ESTADOS_SESION_ACTIVAS
-            );
-            if (conteos != null) {
-                for (Object[] row : conteos) {
-                    if (row != null && row.length >= 2 && row[0] instanceof Long id && row[1] instanceof Number cnt) {
-                        ocupacionPorAtraccion.put(id, cnt.intValue());
-                    }
-                }
-            }
-        }
-
-        Map<Long, Atraccion> atraccionesPorId = new HashMap<>();
-        for (Atraccion atr : atracciones) {
-            if (atr.getId() != null) {
-                atraccionesPorId.put(atr.getId(), atr);
-            }
-        }
-
-        Map<Long, Integer> duracionesTarifaTiempo = new HashMap<>();
-        Map<Long, List<TarifaTiempoResponseDTO>> tarifasTiempoPorAtraccion = new HashMap<>();
-        Map<Long, List<TarifaEventoResponseDTO>> tarifasEventoPorAtraccion = new HashMap<>();
-
-        if (!atraccionIds.isEmpty()) {
-            List<TarifaTiempo> todasTarifasTiempo = tarifaTiempoRepository
-                    .findByAtraccionIdInAndActivoTrueOrderByDuracionMinutosAsc(atraccionIds);
-            if (todasTarifasTiempo != null) {
-                for (TarifaTiempo tt : todasTarifasTiempo) {
-                    if (tt.getAtraccion() == null || tt.getAtraccion().getId() == null) continue;
-                    Long atrId = tt.getAtraccion().getId();
-                    Atraccion atr = atraccionesPorId.get(atrId);
-                    if (tt.getId() != null && tt.getDuracionMinutos() != null) {
-                        duracionesTarifaTiempo.put(tt.getId(), tt.getDuracionMinutos());
-                    }
-                    tarifasTiempoPorAtraccion
-                            .computeIfAbsent(atrId, k -> new ArrayList<>())
-                            .add(new TarifaTiempoResponseDTO(
-                                    tt.getId(),
-                                    atrId,
-                                    atr != null ? atr.getNombre() : tt.getAtraccion().getNombre(),
-                                    tt.getDuracionMinutos(),
-                                    tt.getPrecio(),
-                                    tt.getActivo(),
-                                    tt.getFechaCreacion()
-                            ));
-                }
-            }
-
-            List<TarifaEvento> todasTarifasEvento = tarifaEventoRepository
-                    .findByAtraccionIdInAndActivoTrueOrderByIntentosAsc(atraccionIds);
-            if (todasTarifasEvento != null) {
-                for (TarifaEvento te : todasTarifasEvento) {
-                    if (te.getAtraccion() == null || te.getAtraccion().getId() == null) continue;
-                    Long atrId = te.getAtraccion().getId();
-                    Atraccion atr = atraccionesPorId.get(atrId);
-                    tarifasEventoPorAtraccion
-                            .computeIfAbsent(atrId, k -> new ArrayList<>())
-                            .add(new TarifaEventoResponseDTO(
-                                    te.getId(),
-                                    atrId,
-                                    atr != null ? atr.getNombre() : te.getAtraccion().getNombre(),
-                                    te.getIntentos(),
-                                    te.getPrecio(),
-                                    te.getActivo(),
-                                    te.getFechaCreacion()
-                            ));
-                }
-            }
-        }
-
-        ConfiguracionParque config = configuracionParqueRepository != null
-                ? configuracionParqueRepository.findFirstByOrderByIdAsc().orElse(null)
-                : null;
-        BigDecimal porcentajeImpuesto = (config != null && Boolean.TRUE.equals(config.getAplicaImpuesto())
-                && config.getPorcentajeImpuesto() != null)
-                ? config.getPorcentajeImpuesto()
-                : BigDecimal.ZERO;
-
-        Map<Long, LocalDateTime> proximosIngresos = estimadorIngresoService != null
-                ? estimadorIngresoService.estimarProximoIngresoBatch(atracciones, LocalDateTime.now(), duracionesTarifaTiempo)
-                : Collections.emptyMap();
-
-        List<CatalogoAtraccionOnlineDTO> resultado = new ArrayList<>();
-        for (Atraccion atr : atracciones) {
-            List<TarifaTiempoResponseDTO> ttDTOs = tarifasTiempoPorAtraccion.getOrDefault(atr.getId(), List.of());
-            List<TarifaEventoResponseDTO> teDTOs = tarifasEventoPorAtraccion.getOrDefault(atr.getId(), List.of());
-
-            boolean disponible = atr.getEstado() == EstadoAtraccion.ACTIVO && (!ttDTOs.isEmpty() || !teDTOs.isEmpty() || atr.getTarifaMinuto() != null);
-            int capacidad = atr.getCapacidadMaxima() != null ? atr.getCapacidadMaxima() : 1;
-            int ocupacionActual = ocupacionPorAtraccion.getOrDefault(atr.getId(), 0);
-            int cuposLibres = Math.max(0, capacidad - ocupacionActual);
-            LocalDateTime horaProximoIngreso = proximosIngresos != null ? proximosIngresos.get(atr.getId()) : null;
-            String ingresoTexto = IngresoTextoFormatter.texto(horaProximoIngreso, atr.getTipo());
-
-            resultado.add(new CatalogoAtraccionOnlineDTO(
-                    atr.getId(),
-                    atr.getNombre(),
-                    atr.getDescripcion(),
-                    atr.getImagenUrl(),
-                    atr.getTipo(),
-                    atr.getEstado(),
-                    atr.getCapacidadMaxima(),
-                    atr.getDuracionMinutosBase(),
-                    atr.getEdadMinima(),
-                    atr.getEdadMaxima(),
-                    disponible,
-                    ttDTOs,
-                    teDTOs,
-                    atr.getTarifaMinuto(),
-                    ocupacionActual,
-                    cuposLibres,
-                    horaProximoIngreso,
-                    ingresoTexto,
-                    porcentajeImpuesto
-            ));
-        }
-
-        return resultado;
+        return resolverCatalogoService().obtenerCatalogoPublico();
     }
 
     private TarifaResolucionService resolverTarifa() {
@@ -238,7 +112,7 @@ public class TiendaServiceImpl implements TiendaService {
             throw new ReglaNegocioException("El carrito de compras no contiene boletos.");
         }
 
-        if (request.metodoPago() == null || !METODOS_PAGO_ONLINE.contains(request.metodoPago())) {
+        if (!MetodoPago.esHabilitadoOnline(request.metodoPago())) {
             throw new ReglaNegocioException("El método de pago '" + request.metodoPago() + "' no está habilitado para compras online.");
         }
 

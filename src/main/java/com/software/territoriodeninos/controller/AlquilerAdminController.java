@@ -6,10 +6,12 @@ import com.software.territoriodeninos.dto.tienda.ReservaAlquilerAdminUpdateDTO;
 import com.software.territoriodeninos.dto.tienda.ReservaAlquilerResponseDTO;
 import com.software.territoriodeninos.service.AlquilerService;
 import com.software.territoriodeninos.util.EstadoReservaAlquiler;
+import com.software.territoriodeninos.util.PaginacionUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -28,8 +30,23 @@ public class AlquilerAdminController {
 
     @GetMapping("/paquetes")
     @Operation(summary = "Listar todos los paquetes de alquiler (activos e inactivos)")
-    public ResponseEntity<List<PaqueteAlquilerDTO>> listarPaquetes() {
-        return ResponseEntity.ok(alquilerService.listarTodosPaquetes());
+    public ResponseEntity<List<PaqueteAlquilerDTO>> listarPaquetes(
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        if (page == null && size == null) {
+            return PaginacionUtil.responderPaginado(alquilerService.listarTodosPaquetes(), null, null);
+        }
+        return PaginacionUtil.responderPage(
+                alquilerService.listarTodosPaquetesPaginado(
+                        PaginacionUtil.crearPageable(
+                                page,
+                                size,
+                                PaginacionUtil.DEFAULT_SIZE,
+                                Sort.by(Sort.Order.asc("ordenVisual"), Sort.Order.asc("id"))
+                        )
+                )
+        );
     }
 
     @PostMapping("/paquetes")
@@ -57,11 +74,21 @@ public class AlquilerAdminController {
     }
 
     @GetMapping("/reservas")
-    @Operation(summary = "Listar reservas de alquiler con filtro opcional por estado")
+    @Operation(summary = "Listar reservas de alquiler con filtro opcional por estado y paginación")
     public ResponseEntity<List<ReservaAlquilerResponseDTO>> listarReservas(
-            @RequestParam(required = false) EstadoReservaAlquiler estado
+            @RequestParam(required = false) EstadoReservaAlquiler estado,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
     ) {
-        return ResponseEntity.ok(alquilerService.listarReservas(estado));
+        if (page == null && size == null) {
+            return PaginacionUtil.responderPaginado(alquilerService.listarReservas(estado), null, null);
+        }
+        return PaginacionUtil.responderPage(
+                alquilerService.listarReservasPaginado(
+                        estado,
+                        PaginacionUtil.crearPageable(page, size, PaginacionUtil.DEFAULT_SIZE, Sort.by("fechaCreacion").descending())
+                )
+        );
     }
 
     @PatchMapping("/reservas/{id}")
