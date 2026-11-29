@@ -1,5 +1,5 @@
 # Mapa de Arquitectura y Componentes del Frontend (`territorio-front`)
-> Fuente de verdad: `/home/vera/Downloads/territorio-front/src/app/**`, `package.json`, `angular.json`. Última sincronización: 2026-11-28 (commit 3ed0585).
+> Fuente de verdad: `/home/vera/Downloads/territorio-front/src/app/**`, `package.json`, `angular.json`. Última sincronización: 2026-11-29 (commit 80a7283).
 
 ## 1. Stack, Convenciones y Reglas de Desarrollo
 - **Stack:** Angular `21.2.0` (100% Standalone Components), Signals (`signal`, `computed`, `effect`), RxJS (`HttpClient`), Tailwind CSS `3.4.19`, Angular Material Icons (`material-symbols-outlined`), STOMP/WebSocket, Vitest `4.0.8`.
@@ -76,11 +76,11 @@
 
 ## 4. Mapa de Componentes por Feature (`src/app/features/` y `shared/`)
 - **`features/tienda/`:**
-  - `pages/landing/tienda-landing.component.ts`: Cara comercial y pública (`/`), con logo oficial (`/images/logo-territorio.webp`), horarios/ubicación reales, configurador express en el hero, delegado de vitrina (`TiendaCatalogoGridComponent`), vitrina de alquiler (`TiendaAlquilerFiestasComponent`) y pie/promos/FAQs (`TiendaFaqFooterComponent`).
+  - `pages/landing/tienda-landing.component.ts`: Cara comercial y pública (`/`), con logo oficial (`/images/logo-territorio.webp`), horarios/ubicación reales, franja superior simplificada (horario y ubicación sin badge de cupos), configurador express en el hero, delegado de vitrina (`TiendaCatalogoGridComponent`), vitrina de alquiler (`TiendaAlquilerFiestasComponent`) y pie/promos/FAQs (`TiendaFaqFooterComponent`).
   - `components/tienda-catalogo-grid/tienda-catalogo-grid.component.ts`: Grilla interactiva de atracciones con imágenes reales `.webp` (`imagenes-parque.util.ts`), filtros por categoría/edad, selector rápido de tarifas y stepper de cantidad.
   - `components/tienda-alquiler-fiestas/tienda-alquiler-fiestas.component.ts` y `components/alquiler-reserva-modal/alquiler-reserva-modal.component.ts`: Catálogo interactivo de Alquiler para Fiestas (con filtro por categoría, consulta por código+documento, selección de municipio del Quindío, anticipo/pago total vía `PasarelaModalComponent` o solicitud bajo cotización).
   - `components/tienda-faq-footer/tienda-faq-footer.component.ts`: Pasos "Cómo Funciona", banner Miércoles 2x1 y Mall de Comidas (`promo-miercoles-2x1.webp`), acordeón FAQ (incluye clima al aire libre y 2x1 punto físico), ubicación dinámica (`Frente al Estadio Centenario`) y footer con redes reales.
-  - `pages/mis-boletos/mis-boletos.component.ts`: Visualizador, comprobante imprimible (`factura-compra-online`) con desglose de totales/aviso de aforo lleno y buscador 2FA (cédula + correo/código de orden) con badges de ingreso aproximado, formato de modalidad sin unidades duplicadas y código QR ampliable.
+  - `pages/mis-boletos/mis-boletos.component.ts`: Visualizador, comprobante imprimible (`factura-compra-online`) con desglose de totales/aviso de aforo lleno y buscador 2FA (cédula + correo/código de orden) con badges de ingreso aproximado, formato de modalidad sin unidades duplicadas y código QR ampliable y soporte visual `PENDIENTE` vía `estadoVenta`/`ordenPendiente()`.
   - `components/normas-modal/normas-modal.component.ts`: Modal accesible de normas de seguridad, aforo, requisitos de medias antideslizantes, acompañamiento y tarifas activas por atracción.
   - `components/modalidad-modal/modalidad-modal.component.ts`: Diálogo de selección de tarifas (input `atraccion` reactivo vía signal y cálculo consistente de `MINUTO_BASE`) y datos de menor con validación de edad en tiempo real.
   - `components/carrito-drawer/carrito-drawer.component.ts`: Panel lateral de cesta con bloqueo de cierre durante `guardandoCompra()`, catálogo indexado O(1) (`mapaCatalogo`), validación de menor, DTO limpio sin campos legacy, honeypot y notificaciones vía `NotificationService`.
@@ -116,4 +116,5 @@
 | Ajustar diseño de tirilla impresa o vista previa de ticket | `shared/components/ticket-print-template/ticket-print-template.component.ts`, `core/services/print.service.ts`, `features/admin/pages/configuracion/ticket-preview.component.ts` |
 | Tocar escaneo QR, cronómetro de juego o contador de caídas | `core/services/operacion.service.ts`, `features/operario/components/scanner-qr/`, `cronometro/`, `modo-evento/` |
 | Ajustar reportes financieros, gráficas o auditoría | `core/services/reporte.service.ts`, `core/services/auditoria.service.ts`, `features/admin/pages/reportes/`, `features/admin/pages/auditoria/` |
+| Configurar proxy dev hacia backend local | `proxy.conf.json`, `angular.json`, `src/environments/environment.development.ts` |
 | Ejecutar pruebas unitarias | `npm test` (o `npx vitest run src/app/ruta/archivo.spec.ts`) |
