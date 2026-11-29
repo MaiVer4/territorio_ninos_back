@@ -1,5 +1,5 @@
 # Contratos de API REST, Seguridad y WebSocket
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-29 (commit 3b221dc).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-29 (commit 7d2740b).
 
 ## 1. Configuración Global, Seguridad y Errores
 - **Context Path del Servidor:** `/territorioninos` (`server.port=8080`). Todas las rutas de controladores empiezan con `/api/...`, por lo que la URL completa en local es `http://localhost:8080/territorioninos/api/...`.
@@ -175,26 +175,26 @@
 | `GET` | `/api/reportes-atraccion/{id}` | `COORD, ADMIN` | Path `id` | `200 ReporteAtraccionResponseDTO` | |
 | `PATCH` | `/api/reportes-atraccion/{id}/estado` | `COORD, ADMIN` | `ReporteAtraccionEstadoDTO` | `200 ReporteAtraccionResponseDTO` | Actualiza a `EN_PROCESO`/`RESUELTO`; permite reactivar la atracción al resolver (`409` si `reactivarAtraccion=true` y existen otros reportes sin resolver en la atracción). |
 
-### 2.13 Tienda Pública Online (`TiendaPublicaController` — `/api/tienda`)
+### 2.13 Tienda Pública Online (`TiendaPublicaController` y `AlquilerPublicoController` — `/api/tienda`)
 | Método | Ruta | Rol | Request | Response | Notas / Errores |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/tienda/catalogo` | PÚBLICO | — | `200 List<CatalogoAtraccionOnlineDTO>` | Retorna solo atracciones `ACTIVO` (queries batch sin N+1) con tarifas vigentes, cupos libres, ocupación, próximo ingreso estimado y `porcentajeImpuesto` configurado. |
-| `POST` | `/api/tienda/comprar` | PÚBLICO | `CompraOnlineRequestDTO` | `201 CompraOnlineResponseDTO` | Checkout invitado con honeypot, política unificada de **IVA incluido**, validación estricta de pertenencia/vigencia de tarifa, métodos online permitidos y límites de cantidad; no sobrescribe PII de clientes existentes; emite boletas `PAGADO` y envía correo asíncrono tras commit. |
+| `GET` | `/api/tienda/catalogo` | PÚBLICO | — | `200 List<CatalogoAtraccionOnlineDTO>` | Delegado a `TiendaCatalogoService`; retorna solo atracciones `ACTIVO` (queries batch sin N+1) con tarifas vigentes, cupos libres, ocupación, próximo ingreso estimado y `porcentajeImpuesto` configurado. |
+| `POST` | `/api/tienda/comprar` | PÚBLICO | `CompraOnlineRequestDTO` + header `Idempotency-Key` (opc.) | `201 CompraOnlineResponseDTO` | Checkout invitado con honeypot, política unificada de **IVA incluido**, validación estricta de pertenencia/vigencia de tarifa, `MetodoPago.esHabilitadoOnline`, rate limit `429` y límites de cantidad. Con `pagoSimuladoHabilitado=false` queda `PENDIENTE` hasta webhook HMAC. |
 | `GET` | `/api/tienda/mis-boletos` | PÚBLICO | Query `?documento=` (`identificador`) + `?correo=` o `?codigoOrden=` | `200 List<TicketOnlineDTO>` | Exige verificación en dos factores (documento + correo o código de orden) y retorna boletas activas (`PAGADO`, `EN_USO`, `PAUSADO`) del día con modalidad real resuelta en batch. |
-| `GET` | `/api/tienda/configuracion` | PÚBLICO | — | `200 TiendaConfigPublicaDTO` | Devuelve información comercial pública (horarios, Estadio Centenario, teléfono, redes, promo Miércoles 2x1 y % de anticipo). |
-| `GET` | `/api/tienda/alquileres/catalogo` | PÚBLICO | — | `200 List<PaqueteAlquilerDTO>` | Lista paquetes activos de Alquiler para Fiestas ordenados por `ordenVisual`. |
-| `POST` | `/api/tienda/alquileres/reservar` | PÚBLICO | `ReservaAlquilerRequestDTO` | `201 ReservaAlquilerResponseDTO` | Crea reserva o solicitud de cotización con cálculo en servidor de anticipo/total, flags de transporte/ítems y envío de correo tras commit. |
-| `GET` | `/api/tienda/alquileres/consultar` | PÚBLICO | `?codigoReserva=&documento=` | `200 ReservaAlquilerResponseDTO` | Consulta el estado y desglose de una reserva por código y documento del titular. |
+| `GET` | `/api/tienda/configuracion` | PÚBLICO | — | `200 TiendaConfigPublicaDTO` | Atendido por `AlquilerPublicoController`; devuelve información comercial pública (horarios, Estadio Centenario, teléfono, redes, promo Miércoles 2x1 y % de anticipo). |
+| `GET` | `/api/tienda/alquileres/catalogo` | PÚBLICO | — | `200 List<PaqueteAlquilerDTO>` | Atendido por `AlquilerPublicoController`; lista paquetes activos de Alquiler para Fiestas ordenados por `ordenVisual`. |
+| `POST` | `/api/tienda/alquileres/reservar` | PÚBLICO | `ReservaAlquilerRequestDTO` + header `Idempotency-Key` (opc., ≤100) | `201 ReservaAlquilerResponseDTO` | Atendido por `AlquilerPublicoController`; valida `horaInicio` (`HH:mm`), rate limit `429`, idempotencia por `Idempotency-Key`, cálculo en servidor (`pagoSimuladoHabilitado=false` en prod → `montoPagado=0.00`, `estado=PENDIENTE`), `horasAdicionales > 0` marca `requiereCotizacionItems`, transporte y correo tras commit. |
+| `GET` | `/api/tienda/alquileres/consultar` | PÚBLICO | `?codigoReserva=&documento=` | `200 ReservaAlquilerResponseDTO` | Atendido por `AlquilerPublicoController` con rate limit `429`; valida parámetros obligatorios (`400 ReglaNegocioException`) y retorna desglose de reserva. |
 
 ### 2.14 Administración Tienda y Alquileres (`AlquilerAdminController` — `/api/admin/alquileres`)
 | Método | Ruta | Rol | Request | Response | Notas |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/admin/alquileres/paquetes` | `ADMIN` | — | `200 List<PaqueteAlquilerDTO>` | Lista todos los paquetes de alquiler (activos e inactivos). |
-| `POST` | `/api/admin/alquileres/paquetes` | `ADMIN` | `PaqueteAlquilerRequestDTO` | `201 PaqueteAlquilerDTO` | Crea un nuevo paquete de alquiler (`409` si código duplicado). |
-| `PUT` | `/api/admin/alquileres/paquetes/{id}` | `ADMIN` | `PaqueteAlquilerRequestDTO` | `200 PaqueteAlquilerDTO` | Edita un paquete existente. |
+| `GET` | `/api/admin/alquileres/paquetes` | `ADMIN` | Query `?page=&size=` (opc.) | `200 List<PaqueteAlquilerDTO>` | Lista paquetes de alquiler (activos e inactivos) con cabecera `X-Total-Count` y paginación compatible vía `PaginacionUtil`. |
+| `POST` | `/api/admin/alquileres/paquetes` | `ADMIN` | `PaqueteAlquilerRequestDTO` | `201 PaqueteAlquilerDTO` | Crea un nuevo paquete (`ImagenUrlValidator` en `imagenUrl`, `409` si código duplicado). |
+| `PUT` | `/api/admin/alquileres/paquetes/{id}` | `ADMIN` | `PaqueteAlquilerRequestDTO` | `200 PaqueteAlquilerDTO` | Edita un paquete existente validando `imagenUrl` con `ImagenUrlValidator`. |
 | `PATCH` | `/api/admin/alquileres/paquetes/{id}/activo` | `ADMIN` | Query `?activo=` | `200 PaqueteAlquilerDTO` | Activa o desactiva un paquete en el catálogo público. |
-| `GET` | `/api/admin/alquileres/reservas` | `ADMIN` | Query `?estado=` (opc.) | `200 List<ReservaAlquilerResponseDTO>` | Lista reservas de fiestas ordenadas por fecha descendente. |
-| `PATCH` | `/api/admin/alquileres/reservas/{id}` | `ADMIN` | `ReservaAlquilerAdminUpdateDTO` | `200 ReservaAlquilerResponseDTO` | Actualiza estado, total estimado/pagado (recalculando saldo) y notas internas. |
+| `GET` | `/api/admin/alquileres/reservas` | `ADMIN` | Query `?estado=&page=&size=` (opc.) | `200 List<ReservaAlquilerResponseDTO>` | Lista reservas de fiestas ordenadas por fecha descendente con cabecera `X-Total-Count` y paginación compatible vía `PaginacionUtil`. |
+| `PATCH` | `/api/admin/alquileres/reservas/{id}` | `ADMIN` | `ReservaAlquilerAdminUpdateDTO` | `200 ReservaAlquilerResponseDTO` | Actualiza estado, total estimado/pagado (recalculando saldo) y notas internas; bloquea (`409 ConflictoException`) reservas terminales `CANCELADA` o `FINALIZADA`. |
 
 ---
 

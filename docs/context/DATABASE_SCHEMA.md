@@ -1,5 +1,5 @@
 # Esquema de Base de Datos (PostgreSQL + JPA + Flyway)
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `src/main/resources/db/migration/V0..V17__*.sql`. Última sincronización: 2026-11-28 (commit 64ba524).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `src/main/resources/db/migration/V0..V18__*.sql`. Última sincronización: 2026-11-29 (commit 7d2740b).
 
 ## 1. Gestión del Esquema y Convenciones
 - **Motor:** PostgreSQL (`jdbc:postgresql://localhost:5432/territorioNinos` por defecto en `DB_URL`). En tests se usa H2 en memoria.
@@ -199,7 +199,7 @@ erDiagram
 | `EstadoAsignacion` | `ACTIVA`, `FINALIZADA`, `REASIGNADA` | Default `ACTIVA`. |
 | `EstadoTurnoCaja` | `ABIERTO`, `CERRADO` | Solo 1 `ABIERTO` por `usuario_id`. |
 | `EstadoConciliacionTurno` | `CUADRADO`, `SOBRANTE`, `FALTANTE` | Calculado en reportes de cierre de turno. |
-| `MetodoPago` | `EFECTIVO`, `TARJETA`, `TARJETA_DEBITO`, `TARJETA_CREDITO`, `TRANSFERENCIA`, `DATAFONO`, `NEQUI`, `DAVIPLATA`, `PSE`, `MIXTO` | Acepta alias `CASH`, `CARD`, `DEBITO`, `CREDITO`, `TRANSFER`, `POS`. |
+| `MetodoPago` | `EFECTIVO`, `TARJETA`, `TARJETA_DEBITO`, `TARJETA_CREDITO`, `TRANSFERENCIA`, `DATAFONO`, `NEQUI`, `DAVIPLATA`, `PSE`, `MIXTO` | Acepta alias `CASH`, `CARD`, `DEBITO`, `CREDITO`, `TRANSFER`, `POS`. Centraliza `HABILITADOS_ONLINE` y `esHabilitadoOnline(...)`. |
 | `EstadoVenta` | `PAGADO`, `COMPLETADA`, `PENDIENTE`, `ANULADA`, `CANCELADA` | Acepta `"PAGADA"/"EXITOSA" -> PAGADO`, `"COMPLETADO" -> COMPLETADA`. |
 | `CanalVenta` | `TAQUILLA`, `ONLINE` | Canal de venta: taquilla física vs portal web público (V13). |
 | `EstadoTicket` | `PAGADO`, `EN_USO`, `PAUSADO`, `CONSUMIDO`, `VENCIDO`, `ANULADO` | Ciclo normal: `PAGADO -> EN_USO (o PAUSADO) -> CONSUMIDO`. |
@@ -240,7 +240,8 @@ erDiagram
 - **`atracciones`**: columna `imagen_url VARCHAR(500)` para almacenar la foto pública `.webp` o URL de la atracción.
 - **`configuracion_parque`**: columnas `eslogan`, `horario_atencion`, `instagram_handle`, `facebook_handle`, `google_maps_url`, `promo_miercoles_activa`, `promo_miercoles_titulo`, `promo_miercoles_detalle`, `porcentaje_anticipo_alquiler` (default `50`), y actualización de dirección (`Frente al Estadio Centenario`) y teléfono (`+57 318 822 3667`).
 - **`paquetes_alquiler`** (`entity/PaqueteAlquiler.java`): catálogo de alquiler para fiestas con 18 registros iniciales (12 con tarifa cerrada de $180.000 a $750.000 COP + 6 `bajo_cotizacion=true`), categoría (`CategoriaAlquiler`), `horas_incluidas`, `operarios_incluidos`, `incluye_transporte_armenia`, `destacado`, `etiqueta_especial`, `orden_visual` y `activo`.
-- **`reservas_alquiler`** y **`reserva_alquiler_items`** (`entity/ReservaAlquiler.java`, `entity/ReservaAlquilerItem.java`): reservas y cotizaciones online (`PENDIENTE`, `CONFIRMADA`, `EN_EJECUCION`, `FINALIZADA`, `CANCELADA`), modalidad de pago (`TOTAL`, `ANTICIPO`, `POR_COTIZAR`), desglose `total_estimado`, `monto_pagado`, `saldo_pendiente` y flags `requiere_cotizacion_transporte` (si `municipio != 'Armenia'`) y `requiere_cotizacion_items`.
+- **`reservas_alquiler`** y **`reserva_alquiler_items`** (`entity/ReservaAlquiler.java`, `entity/ReservaAlquilerItem.java`): reservas y cotizaciones online (`PENDIENTE`, `CONFIRMADA`, `EN_EJECUCION`, `FINALIZADA`, `CANCELADA`), modalidad de pago (`TOTAL`, `ANTICIPO`, `POR_COTIZAR`), control optimista `version BIGINT` (`@Version`), clave `idempotency_key VARCHAR(100)`, desglose `total_estimado`, `monto_pagado`, `saldo_pendiente` y flags `requiere_cotizacion_transporte` (si `municipio != 'Armenia'`) y `requiere_cotizacion_items`.
 - **`V16__imagenes_paquetes_alquiler_faltantes.sql`**: actualiza idempotentemente `imagen_url` de `carrusel`, `botes-acuaticos`, `arenero` y `simulador-3d` en `paquetes_alquiler` hacia `/images/*.webp`.
 - **`V17__seed_atracciones_parque_e_imagenes.sql`**: registra de forma idempotente las 18 atracciones oficiales del parque con sus imágenes `.webp` (`imagen_url`) y tarifas base editables (`tarifas_tiempo` / `tarifas_evento`), asignando además `imagen_url` a atracciones existentes sin foto.
-- **Nuevas entidades/enums de alquiler:** `PaqueteAlquiler`, `ReservaAlquiler`, `ReservaAlquilerItem`; enums `CategoriaAlquiler`, `EstadoReservaAlquiler`, `ModalidadPagoAlquiler`.
+- **`V18__alquileres_idempotencia_y_version.sql`**: añade `version BIGINT NOT NULL DEFAULT 0`, `idempotency_key VARCHAR(100)`, índice único parcial `uq_reservas_alquiler_idempotency_key` e índice compuesto `idx_reserva_alquiler_estado_fecha` en `reservas_alquiler`.
+- **Nuevas entidades/enums de alquiler:** `PaqueteAlquiler`, `ReservaAlquiler`, `ReservaAlquilerItem`; enums `CategoriaAlquiler`, `EstadoReservaAlquiler`, `ModalidadPagoAlquiler`. Validador de imágenes compartido: `util/ImagenUrlValidator`.

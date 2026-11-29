@@ -1,5 +1,5 @@
 # Mapa de Arquitectura y Servicios del Backend
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-11-29 (commit 3b221dc).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-11-29 (commit 7d2740b).
 
 ## 1. Stack, Convenciones y Reglas de Arquitectura
 - **Stack:** Java 21, Spring Boot `4.0.6`, Spring Security + JWT (`jjwt`), Spring Data JPA (Hibernate), Flyway, WebSocket STOMP, ZXing (QR), OpenPDF / CSV, Lombok `1.18.38`.
@@ -17,15 +17,15 @@
 | Paquete | Propósito |
 | :--- | :--- |
 | `config/` | `SecurityConfig` (JWT stateless, CORS), `WebSocketConfig` (`/ws-operacion`), `SwaggerConfig`, `PostgresConstraintInitializer` (índices únicos parciales). |
-| `controller/` | 15 controladores bajo `/api/...` (14 con pares `*Api.java` + `*Controller.java`, y `TiendaPublicaController`). |
+| `controller/` | 16 controladores bajo `/api/...` (14 con pares `*Api.java` + `*Controller.java`, `TiendaPublicaController` y `AlquilerPublicoController`). |
 | `dto/` | DTOs de dominio y paquete dedicado `dto/tienda/` para compras online. |
 | `entity/` | 19 entidades JPA mapeadas a PostgreSQL. |
 | `exception/` | `GlobalExceptionHandler` + 11 excepciones de dominio (`ReglaNegocioException`, `RecursoNoEncontradoException`, `ConflictoException`, `TurnoConflictoException`, `TicketInvalidoOperacionException`, etc.). |
 | `mapper/` | `UsuarioMapper`. |
 | `repository/` | 19 interfaces `JpaRepository` con queries JPQL y nativas para reportes, aforo y búsqueda flexible de tickets. |
 | `security/` | `JwtAuthenticationFilter`, `JwtUtil`, `AuthenticatedUserProvider`, `LoginAttemptService` (rate limit login), `TokenBlacklistService` (revocación JWT en memoria). |
-| `service/` | 20 servicios (`*Service` + `*ServiceImpl`), más `OperacionWebSocketPublisher` y `SesionJuegoMonitorScheduler`. |
-| `util/` | 13 Enums de dominio (`CanalVenta`, etc.) + `FechaUtils`, `HashUtil`, `TicketPrintFormatter`. |
+| `service/` | 20 servicios (`*Service` + `*ServiceImpl`), más `TiendaCatalogoService`, `OperacionWebSocketPublisher` y `SesionJuegoMonitorScheduler`. |
+| `util/` | 13 Enums de dominio (`CanalVenta`, `MetodoPago.esHabilitadoOnline`, etc.) + `FechaUtils`, `HashUtil`, `TicketPrintFormatter`, `ImagenUrlValidator`, `PaginacionUtil`. |
 
 ---
 
@@ -53,8 +53,9 @@
 | `ExportacionReporteServiceImpl` | `exportarPdf`, `exportarCsv` | Genera archivos descargables PDF y CSV UTF-8 con BOM para reportes de turnos, rotación e incidentes. | `ConciliacionTurnoService`, `AuditoriaOperacionService`, `ConfiguracionParqueService` |
 | `AuditoriaOperacionServiceImpl` | `registrarTransicionTicket`, `consultarTimelinePorCriterio`, `consultarIncidentes` | Bitácora inmutable de cambios de estado de boletas (`auditoria_tickets`) y consulta de pausas/incidentes. | `AuditoriaTicketRepository`, `LogIncidentePausaRepository`, `TicketRepository` |
 | `ReporteAtraccionServiceImpl` | `crear`, `listar`, `obtenerPorId`, `actualizarEstado` | Gestión de reportes de novedades en atracciones; impide reactivar (`ConflictoException`) si existen otros reportes abiertos (`countByAtraccionIdAndEstadoNotAndIdNot`). | `ReporteAtraccionRepository`, `AtraccionRepository`, `AtraccionService`, `AuthenticatedUserProvider` |
-| `TiendaServiceImpl` | `obtenerCatalogoPublico`, `procesarCompraOnline`, `consultarBoletosActivos` | Compras online públicas: catálogo batch solo `ACTIVO` (con `imagenUrl`) e **IVA incluido** (`calcularDesgloseIvaIncluido`), honeypot, validación estricta de tarifas/métodos online sin sobrescribir PII existente, consulta 2FA (`documento` + `correo`/`codigoOrden`) y correo `@Async` en `afterCommit`. | `AtraccionRepository`, `TarifaTiempoRepository`, `TarifaEventoRepository`, `ClienteRepository`, `MenorRepository`, `VentaRepository`, `TicketRepository`, `ConfiguracionParqueRepository`, `AuditoriaTicketRepository`, `EstimadorIngresoService`, `EmailService` |
-| `AlquilerServiceImpl` | `obtenerConfiguracionPublica`, `obtenerCatalogoPublico`, `crearReservaPublica`, `consultarReservaPublica`, `listarTodosPaquetes`, `crearPaquete`, `actualizarPaquete`, `cambiarEstadoPaquete`, `listarReservas`, `actualizarReservaAdmin` | Gestión completa de Tienda Pública (info comercial, paquetes de Alquiler para Fiestas, cálculo en servidor de anticipo/total, cotización por municipio/ítems y envío de correo tras commit) + CRUD administrativo de paquetes y reservas. | `PaqueteAlquilerRepository`, `ReservaAlquilerRepository`, `ConfiguracionParqueService`, `EmailService` |
+| `TiendaServiceImpl` | `obtenerCatalogoPublico`, `procesarCompraOnline`, `consultarBoletosActivos` | Compras online públicas: delega catálogo en `TiendaCatalogoService`, honeypot, validación estricta de tarifas/`MetodoPago.esHabilitadoOnline`, sin sobrescribir PII existente, consulta 2FA (`documento` + `correo`/`codigoOrden`) y correo `@Async` en `afterCommit`. | `TiendaCatalogoService`, `AtraccionRepository`, `TarifaTiempoRepository`, `TarifaEventoRepository`, `ClienteRepository`, `MenorRepository`, `VentaRepository`, `TicketRepository`, `ConfiguracionParqueRepository`, `AuditoriaTicketRepository`, `EstimadorIngresoService`, `EmailService` |
+| `TiendaCatalogoService` | `obtenerCatalogoPublico` | Construcción batch sin N+1 del catálogo público de atracciones activas con tarifas, cupos en tiempo real, próximo ingreso estimado e impuesto aplicable. | `AtraccionRepository`, `TarifaTiempoRepository`, `TarifaEventoRepository`, `ConfiguracionParqueRepository`, `SesionJuegoRepository`, `EstimadorIngresoService` |
+| `AlquilerServiceImpl` | `obtenerConfiguracionPublica`, `obtenerCatalogoPublico`, `crearReservaPublica`, `consultarReservaPublica`, `listarTodosPaquetes`, `listarTodosPaquetesPaginado`, `crearPaquete`, `actualizarPaquete`, `cambiarEstadoPaquete`, `listarReservas`, `listarReservasPaginado`, `actualizarReservaAdmin` | Gestión completa de Tienda Pública y Alquileres (`pagoSimuladoHabilitado=false` en prod, idempotencia por `Idempotency-Key`, validación `ImagenUrlValidator`, bloqueo en estados terminales `CANCELADA`/`FINALIZADA`, código seguro vía `TiendaWebhookHelper` y correo tras commit) + CRUD y paginación administrativa. | `PaqueteAlquilerRepository`, `ReservaAlquilerRepository`, `ConfiguracionParqueService`, `EmailService`, `TiendaWebhookHelper` |
 | `ConfiguracionParqueServiceImpl` | `obtenerConfiguracion`, `actualizarConfiguracion` | Lectura (`@Transactional(readOnly = true)`, fallback resiliente ante carrera por `DataAccessException`) y actualización preservando `pieTicketLegal`; difunde WS `CONFIGURACION_ACTUALIZADA` en `afterCommit`. | `ConfiguracionParqueRepository`, `OperacionWebSocketPublisher` |
 | `EmailServiceImpl` | `enviarCorreoRecuperacion`, `enviarBoletasCompraOnline` | Envío `@Async` (`@EnableAsync`) y resiliente de correos SMTP para restablecimiento de contraseña y confirmación de compra online con desglose de boletas. | `JavaMailSender` |
 
@@ -104,4 +105,4 @@
 - **Sin N+1:** pre-carga con `findAllById`/`saveAll` en `VentaServiceImpl`, `TiendaServiceImpl`, `AforoValidatorServiceImpl`; auditorías y usuarios en lote en `AuditoriaOperacionServiceImpl`.
 - **Política fiscal:** IVA incluido en Taquilla, Tienda y `VentaCalculoService`.
 - **Limpieza:** eliminados 28 métodos de repositorio sin uso y reducida la complejidad de `OperacionServiceImpl` y `TiendaServiceImpl` mediante extracción de colaboradores cohesivos.
-- **Alquileres e imágenes públicas:** `AlquilerService` / `AlquilerServiceImpl`, `PaqueteAlquilerRepository`, `ReservaAlquilerRepository`, `AlquilerAdminController`, `TiendaPublicaController` (endpoints de configuración pública y alquileres), `EmailService.enviarConfirmacionReservaAlquiler`, y `imagenUrl` en `Atraccion` y catálogo de venta.
+- **Alquileres e imágenes públicas:** `AlquilerService` / `AlquilerServiceImpl`, `PaqueteAlquilerRepository` (limpio sin `findByCodigoIgnoreCase`), `ReservaAlquilerRepository` (con `findByIdempotencyKey` y variantes `Pageable`), `AlquilerAdminController` (paginado opcional vía `PaginacionUtil.responderPage`), `AlquilerPublicoController` (extraído desde `TiendaPublicaController`), `TiendaCatalogoService`, `ImagenUrlValidator`, `EmailService.enviarConfirmacionReservaAlquiler`, y `imagenUrl` en `Atraccion` y catálogo de venta.
