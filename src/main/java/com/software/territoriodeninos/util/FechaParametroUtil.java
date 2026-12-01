@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 
@@ -55,7 +56,7 @@ public final class FechaParametroUtil {
             return LocalDateTime.parse(v, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
         } catch (DateTimeParseException ignored) {
             try {
-                return OffsetDateTime.parse(v).toLocalDateTime();
+                return OffsetDateTime.parse(v).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
             } catch (DateTimeParseException ex) {
                 throw new ReglaNegocioException(
                         "El parámetro '" + nombreParametro + "' con valor '" + v

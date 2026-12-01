@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -36,10 +38,19 @@ class FechaParametroUtilTest {
     @DisplayName("Debe aceptar ISO LocalDateTime e ISO OffsetDateTime")
     void debeAceptarIsoLocalDateTimeYOffsetDateTime() {
         LocalDateTime local = FechaParametroUtil.parseInicio("2026-11-21T08:30:00", "fechaInicio");
-        LocalDateTime offset = FechaParametroUtil.parseFin("2026-11-21T08:30:00Z", "fechaFin");
+        LocalDateTime offsetUtc = FechaParametroUtil.parseFin("2026-11-21T13:30:00Z", "fechaFin");
+        LocalDateTime offsetBogota = FechaParametroUtil.parseInicio("2026-11-21T08:30:00-05:00", "fechaInicio");
+
+        LocalDateTime esperadoUtcEnZonaLocal = OffsetDateTime.parse("2026-11-21T13:30:00Z")
+                .atZoneSameInstant(ZoneId.systemDefault())
+                .toLocalDateTime();
+        LocalDateTime esperadoBogotaEnZonaLocal = OffsetDateTime.parse("2026-11-21T08:30:00-05:00")
+                .atZoneSameInstant(ZoneId.systemDefault())
+                .toLocalDateTime();
 
         assertThat(local).isEqualTo(LocalDateTime.of(2026, 11, 21, 8, 30, 0));
-        assertThat(offset).isEqualTo(LocalDateTime.of(2026, 11, 21, 8, 30, 0));
+        assertThat(offsetUtc).isEqualTo(esperadoUtcEnZonaLocal);
+        assertThat(offsetBogota).isEqualTo(esperadoBogotaEnZonaLocal);
     }
 
     @Test
