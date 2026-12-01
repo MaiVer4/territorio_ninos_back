@@ -1,5 +1,5 @@
 # Mapa de Arquitectura y Servicios del Backend
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-11-29 (commit 7d2740b).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-12-01 (commit 7df4827).
 
 ## 1. Stack, Convenciones y Reglas de Arquitectura
 - **Stack:** Java 21, Spring Boot `4.0.6`, Spring Security + JWT (`jjwt`), Spring Data JPA (Hibernate), Flyway, WebSocket STOMP, ZXing (QR), OpenPDF / CSV, Lombok `1.18.38`.
@@ -25,7 +25,7 @@
 | `repository/` | 19 interfaces `JpaRepository` con queries JPQL y nativas para reportes, aforo y búsqueda flexible de tickets. |
 | `security/` | `JwtAuthenticationFilter`, `JwtUtil`, `AuthenticatedUserProvider`, `LoginAttemptService` (rate limit login), `TokenBlacklistService` (revocación JWT en memoria). |
 | `service/` | 20 servicios (`*Service` + `*ServiceImpl`), más `TiendaCatalogoService`, `OperacionWebSocketPublisher` y `SesionJuegoMonitorScheduler`. |
-| `util/` | 13 Enums de dominio (`CanalVenta`, `MetodoPago.esHabilitadoOnline`, etc.) + `FechaUtils`, `HashUtil`, `TicketPrintFormatter`, `ImagenUrlValidator`, `PaginacionUtil`. |
+| `util/` | 13 Enums de dominio (`CanalVenta`, `MetodoPago.esHabilitadoOnline`, etc.) + `FechaUtils`, `FechaParametroUtil`, `HashUtil`, `TicketPrintFormatter`, `ImagenUrlValidator`, `PaginacionUtil`. |
 
 ---
 
@@ -79,11 +79,11 @@
   - `DB_URL` (`jdbc:postgresql://localhost:5432/territorioNinos`), `DB_USERNAME` (`postgres`), `DB_PASSWORD` (`postgres`), `DDL_AUTO` (`update`), `FLYWAY_ENABLED` (`true`).
   - `JWT_SECRET` (**obligatorio** en ejecución, >= 32 bytes para HMAC-SHA), `JWT_EXPIRATION_HOURS` (`24`), `FRONTEND_URL` (`http://localhost:4200`).
   - `MAIL_HOST` (`localhost`), `MAIL_PORT` (`2525`), `MAIL_USERNAME` (`test`), `MAIL_PASSWORD` (`test`).
-  - `SUPERVISOR_PIN` (opcional, vacío por defecto, PIN operativo para sobreaforo), `SWAGGER_ENABLED` (`true` por defecto, controla `springdoc.swagger-ui.enabled`).
+  - `SUPERVISOR_PIN` (opcional, vacío por defecto, PIN operativo para sobreaforo), `SWAGGER_ENABLED` (`true` por defecto, controla `springdoc.swagger-ui.enabled`), `APP_TIMEZONE` (`America/Bogota` por defecto; aplica a JVM, Jackson, Hibernate JDBC y `Dockerfile`).
 - **Ejecución y Tests:**
   - Compilar y correr tests unitarios/integración (usa H2): `./mvnw test` (o `./mvnw test -Dtest=NombreTest`).
   - Levantar aplicación local: `./start-app.sh` o `./mvnw spring-boot:run`.
-  - Scripts E2E en vivo: `./prueba-funcional-en-vivo.sh` y `./simular-operacion.sh`.
+  - Script E2E en vivo: `./prueba-funcional-en-vivo.sh`.
 
 ---
 
