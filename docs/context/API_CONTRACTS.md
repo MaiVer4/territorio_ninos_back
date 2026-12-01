@@ -1,5 +1,5 @@
 # Contratos de API REST, Seguridad y WebSocket
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-11-29 (commit 7d2740b).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/controller/*Controller.java`, `*Api.java`, `dto/*.java`, `config/SecurityConfig.java`, `config/WebSocketConfig.java`, `exception/GlobalExceptionHandler.java`. Última sincronización: 2026-12-01 (commit b02c6c0).
 
 ## 1. Configuración Global, Seguridad y Errores
 - **Context Path del Servidor:** `/territorioninos` (`server.port=8080`). Todas las rutas de controladores empiezan con `/api/...`, por lo que la URL completa en local es `http://localhost:8080/territorioninos/api/...`.
@@ -128,8 +128,8 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/tickets/buscar` | `TODOS` | Query `?criterio=` | `200 List<TicketConsultaDTO>` | Busca por UUID, prefijo corto (8 hex), documento cliente/menor o nombre. |
 | `GET` | `/api/tickets/{uuid}` | `TODOS` | Path `uuid` | `200 TicketConsultaDTO` | |
-| `GET` | `/api/tickets/{uuid}/qr` | `TODOS` | Path `uuid` | `200 image/png` (`byte[]`) | Imagen PNG del código QR generada con ZXing. |
-| `GET` | `/api/tickets/{uuid}/print-payload` | `TODOS` | Path `uuid` | `200 text/plain;charset=UTF-8` | Tirilla térmica formateada (58mm/80mm). |
+| `GET` | `/api/tickets/{uuid}/qr` | `TAQ, ADMIN` | Path `uuid` | `200 image/png` (`byte[]`) | Imagen PNG del código QR generada con ZXing (`TAQUILLERO` acotado a ventas de su propio turno). |
+| `GET` | `/api/tickets/{uuid}/print-payload` | `TAQ, ADMIN` | Path `uuid` | `200 text/plain;charset=UTF-8` | Tirilla térmica formateada (58mm/80mm, requiere usuario activo vía `AuthenticatedUserProvider`). |
 | `POST` | `/api/tickets/{uuid}/reimprimir` | `TAQ, ADMIN` | `ReimpresionRequestDTO` | `200 text/plain;charset=UTF-8` | Solo tickets `PAGADO`. Registra `LogReimpresion` y `AuditoriaTicket`. |
 
 ### 2.10 Operación de Atracciones (`OperacionController` — `/api/operacion` y `OperarioEstacionController` — `/api/operario`)
@@ -258,3 +258,10 @@
 - **Seguridad:** CORS/WS centralizado (`CorsOriginsResolver`), cabeceras expuestas en CORS (`X-Total-Count`, `X-Page-Number`, `X-Page-Size`), Swagger desactivado salvo `SWAGGER_ENABLED`/perfil `dev`, STOMP deny-by-default.
 - **Tienda pública configuración y alquileres:** `GET /api/tienda/configuracion` (`TiendaConfigPublicaDTO`), `GET /api/tienda/alquileres/catalogo`, `POST /api/tienda/alquileres/reservar`, `GET /api/tienda/alquileres/consultar`.
 - **Administración de alquileres (`AlquilerAdminController`, `ADMINISTRADOR`):** `GET/POST/PUT /api/admin/alquileres/paquetes`, `PATCH /api/admin/alquileres/paquetes/{id}/activo`, `GET /api/admin/alquileres/reservas`, `PATCH /api/admin/alquileres/reservas/{id}`.
+
+## 5. Hardening de Seguridad, WebSocket y DTOs (2026-12-01)
+- **Concurrencia y Errores (`GlobalExceptionHandler`):** `OptimisticLockException`, `ObjectOptimisticLockingFailureException` y `OptimisticLockingFailureException` mapeados a `409 Conflict`. `AuthenticatedUserProvider.requerirUsuarioActivo` aplica política fail-closed (`403` si no autenticado o `INACTIVO`).
+- **Rate Limiting por IP y Blacklist (`AuthController`, `LoginAttemptService`, `TokenBlacklistService`):** límites por IP (`MAX_LOGIN_IP_POR_VENTANA=25`, `MAX_RESET_IP_POR_VENTANA=10`) retornando `429 RateLimitExceededException`; correo de recuperación diferido con `afterCommit`; `usuariosBloqueadosCache` con TTL dinámico vinculado a `jwt.expiration.hours`.
+- **WebSocket (`WebSocketConfig`, `WebSocketSessionRegistry`):** manejo de comandos `STOMP` y `DISCONNECT`, expulsión inmediata de sesiones activas al hacer logout, inactivar usuario, cambiar rol/correo o reasignar estación.
+- **Scoping de Tickets y Reportes (`TicketController`, `ReporteController`, `AuditoriaController`):** `OPERARIO` solo puede consultar tickets de su atracción asignada activa (`TicketServiceImpl`); eliminado alias muerto `'ADMIN'` en `@PreAuthorize` de `ReporteController` y `AuditoriaController` (`hasRole('ADMINISTRADOR')`); `ExportacionReporteServiceImpl` restringe rango máximo a 366 días y evita ocultar fallos internos como `400`.
+- **Tienda Pública, Webhook y Alquileres (`TiendaPublicaController`, `WebhookPagoTiendaResponseDTO`):** `POST /api/tienda/pagos/webhook` valida ventana ±300s y monto exacto y responde `WebhookPagoTiendaResponseDTO` mínimo (sin PII ni QR); `ReservaAlquilerRequestDTO.items` limitado con `@Size(max = 20)`; endpoints públicos de alquiler usan `ReservaAlquilerResponseDTO.fromEntityPublico` (`notasAdmin = null`); `POST /api/operacion/autorizar-sobreaforo` valida correo explícito de supervisor o `SUPERVISOR_PIN` sin escaneo global BCrypt.

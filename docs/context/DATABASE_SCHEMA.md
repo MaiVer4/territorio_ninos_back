@@ -1,5 +1,5 @@
 # Esquema de Base de Datos (PostgreSQL + JPA + Flyway)
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `src/main/resources/db/migration/V0..V18__*.sql`. Última sincronización: 2026-12-01 (commit 7df4827).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/entity/*.java`, `util/*.java`, `src/main/resources/db/migration/V0..V19__*.sql`. Última sincronización: 2026-12-01 (commit b02c6c0).
 
 ## 1. Gestión del Esquema y Convenciones
 - **Motor:** PostgreSQL (`jdbc:postgresql://localhost:5432/territorioNinos` por defecto en `DB_URL`). En tests se usa H2 en memoria.
@@ -245,3 +245,13 @@ erDiagram
 - **`V17__seed_atracciones_parque_e_imagenes.sql`**: registra de forma idempotente las 18 atracciones oficiales del parque con sus imágenes `.webp` (`imagen_url`) y tarifas base editables (`tarifas_tiempo` / `tarifas_evento`), asignando además `imagen_url` a atracciones existentes sin foto.
 - **`V18__alquileres_idempotencia_y_version.sql`**: añade `version BIGINT NOT NULL DEFAULT 0`, `idempotency_key VARCHAR(100)`, índice único parcial `uq_reservas_alquiler_idempotency_key` e índice compuesto `idx_reserva_alquiler_estado_fecha` en `reservas_alquiler`.
 - **Nuevas entidades/enums de alquiler:** `PaqueteAlquiler`, `ReservaAlquiler`, `ReservaAlquilerItem`; enums `CategoriaAlquiler`, `EstadoReservaAlquiler`, `ModalidadPagoAlquiler`. Validador de imágenes compartido: `util/ImagenUrlValidator`.
+
+## 9. Hardening Seguridad, Concurrencia e Índices (`V19__seguridad_concurrencia_e_indices.sql`, 2026-12-01)
+- **`V19__seguridad_concurrencia_e_indices.sql`:**
+  - `ventas` y `reservas_alquiler`: columna `idempotency_fingerprint VARCHAR(64)` (SHA-256 de payload para evitar colisiones/reutilización maliciosa de `Idempotency-Key` vía `util/IdempotencyUtil`).
+  - `detalles_venta`: columnas snapshot `menor_nombre_snapshot VARCHAR(150)` y `menor_edad_snapshot INTEGER` persistidas al momento de la compra.
+  - `asignaciones_operario` y `configuracion_parque`: columna `version BIGINT NOT NULL DEFAULT 0` (`@Version` optimista) y restricción singleton `uk_configuracion_parque_singleton` en `configuracion_parque`.
+  - `tickets`: índice `idx_tickets_uuid_codigo_prefix` para búsquedas paginadas por prefijo.
+- **Entidades y Utilidades:**
+  - `Usuario.estado` con `@Builder.Default EstadoUsuario.ACTIVO`; `Venta.montoRecibido` mutable (compras online `PENDIENTE` inician en `0` y se consolidan al confirmar webhook); `ReservaAlquiler.items` con `@BatchSize(size = 50)`.
+  - Eliminado `util/FechaUtils` (reemplazado íntegramente por `util/FechaParametroUtil`).

@@ -1,5 +1,5 @@
 # Mapa de Arquitectura y Servicios del Backend
-> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-12-01 (commit 7df4827).
+> Fuente de verdad: `src/main/java/com/software/territoriodeninos/**`, `src/main/resources/application.properties`, `pom.xml`, `Dockerfile`, `start-app.sh`. Última sincronización: 2026-12-01 (commit b02c6c0).
 
 ## 1. Stack, Convenciones y Reglas de Arquitectura
 - **Stack:** Java 21, Spring Boot `4.0.6`, Spring Security + JWT (`jjwt`), Spring Data JPA (Hibernate), Flyway, WebSocket STOMP, ZXing (QR), OpenPDF / CSV, Lombok `1.18.38`.
@@ -23,9 +23,9 @@
 | `exception/` | `GlobalExceptionHandler` + 11 excepciones de dominio (`ReglaNegocioException`, `RecursoNoEncontradoException`, `ConflictoException`, `TurnoConflictoException`, `TicketInvalidoOperacionException`, etc.). |
 | `mapper/` | `UsuarioMapper`. |
 | `repository/` | 19 interfaces `JpaRepository` con queries JPQL y nativas para reportes, aforo y búsqueda flexible de tickets. |
-| `security/` | `JwtAuthenticationFilter`, `JwtUtil`, `AuthenticatedUserProvider`, `LoginAttemptService` (rate limit login), `TokenBlacklistService` (revocación JWT en memoria). |
-| `service/` | 20 servicios (`*Service` + `*ServiceImpl`), más `TiendaCatalogoService`, `OperacionWebSocketPublisher` y `SesionJuegoMonitorScheduler`. |
-| `util/` | 13 Enums de dominio (`CanalVenta`, `MetodoPago.esHabilitadoOnline`, etc.) + `FechaUtils`, `FechaParametroUtil`, `HashUtil`, `TicketPrintFormatter`, `ImagenUrlValidator`, `PaginacionUtil`. |
+| `security/` | `JwtAuthenticationFilter`, `JwtUtil`, `AuthenticatedUserProvider`, `LoginAttemptService` (rate limit usuario/IP/sobreaforo), `TokenBlacklistService` (revocación JWT en memoria con TTL), `WebSocketSessionRegistry`. |
+| `service/` | 20 servicios (`*Service` + `*ServiceImpl`), más `TiendaCatalogoService`, `OperacionWebSocketPublisher`, `SesionJuegoMonitorScheduler` y `LogEscaneoQrService`. |
+| `util/` | 13 Enums de dominio (`CanalVenta`, `MetodoPago.esHabilitadoOnline`, etc.) + `FechaParametroUtil`, `HashUtil`, `IdempotencyUtil`, `TicketPrintFormatter`, `ImagenUrlValidator`, `PaginacionUtil`, `TransaccionUtil`. |
 
 ---
 
@@ -106,3 +106,9 @@
 - **Política fiscal:** IVA incluido en Taquilla, Tienda y `VentaCalculoService`.
 - **Limpieza:** eliminados 28 métodos de repositorio sin uso y reducida la complejidad de `OperacionServiceImpl` y `TiendaServiceImpl` mediante extracción de colaboradores cohesivos.
 - **Alquileres e imágenes públicas:** `AlquilerService` / `AlquilerServiceImpl`, `PaqueteAlquilerRepository` (limpio sin `findByCodigoIgnoreCase`), `ReservaAlquilerRepository` (con `findByIdempotencyKey` y variantes `Pageable`), `AlquilerAdminController` (paginado opcional vía `PaginacionUtil.responderPage`), `AlquilerPublicoController` (extraído desde `TiendaPublicaController`), `TiendaCatalogoService`, `ImagenUrlValidator`, `EmailService.enviarConfirmacionReservaAlquiler`, y `imagenUrl` en `Atraccion` y catálogo de venta.
+
+## 8. Hardening P0/P1/P2 (2026-12-01)
+- **Concurrencia e Idempotencia:** `TurnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate` (`PESSIMISTIC_WRITE`) en apertura/cierre/venta; `VentaServiceImpl.actualizarBalanceCajaSiAplica` actualiza saldo sin mutar entidad gestionada tras bulk UPDATE; `TiendaServiceImpl` y `AlquilerServiceImpl` validan SHA-256 fingerprint vía `IdempotencyUtil` + recuperación TOCTOU con `PlatformTransactionManager` (`REQUIRES_NEW`), precargando tarifas vía `TarifaMapBundle` y snapshots de menor en `DetalleVenta`.
+- **Seguridad y Auditoría Aislada:** `SobreaforoAuthorizationService` ejecuta BCrypt fuera de transacción (`NOT_SUPPORTED` + `TransactionTemplate` + rate-limit `LoginAttemptService`) sin escaneo global de claves; `LogEscaneoQrService` encapsula `TransactionTemplate(REQUIRES_NEW)` en `try/catch` para no propagar `UnexpectedRollbackException`; `ConfiguracionParqueServiceImpl` valida URLs HTTPS de Google Maps y recupera duplicados en `REQUIRES_NEW`; `AsyncConfig` usa rejection handler no bloqueante con log de error.
+- **Rendimiento, Caché y Consultas:** Eliminado `@EntityGraph` sobre `Page` en `ReservaAlquilerRepository` (`HHH90003004`); `TicketRepository.findByUuidCodigoStartingWith` paginado (`PageRequest.of(0, 2)`); `SesionJuegoMonitorScheduler` con `@EntityGraph` completo y `TransactionTemplate` por sesión; cachés Caffeine (5s) en `TiendaCatalogoService` y `AtraccionServiceImpl` (`NOT_SUPPORTED`) invalidadas post-commit.
+- **Operación y Reportes P2:** `OperacionServiceImpl` deja `horaFin = null` y `duracionSegundos = 0` en `EVENTOS_CAIDAS`, y desplaza `horaFin` según duración pausada al reanudar para conservar tolerancia; `EstadisticasReporteServiceImpl` amplía `obtenerHorasPico` a 13 franjas (`08:00 - 21:00`) y elimina `esVentaValida`; eliminado `util/FechaUtils` (+ `FechaUtilsTest`).

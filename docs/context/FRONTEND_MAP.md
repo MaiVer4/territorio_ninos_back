@@ -1,5 +1,5 @@
 # Mapa de Arquitectura y Componentes del Frontend (`territorio-front`)
-> Fuente de verdad: `/home/vera/Downloads/territorio-front/src/app/**`, `package.json`, `angular.json`. Última sincronización: 2026-11-29 (commit 54a8f05).
+> Fuente de verdad: `/home/vera/Downloads/territorio-front/src/app/**`, `package.json`, `angular.json`. Última sincronización: 2026-12-01 (commit a3489b4).
 
 ## 1. Stack, Convenciones y Reglas de Desarrollo
 - **Stack:** Angular `21.2.0` (100% Standalone Components), Signals (`signal`, `computed`, `effect`), RxJS (`HttpClient`), Tailwind CSS `3.4.19`, Angular Material Icons (`material-symbols-outlined`), STOMP/WebSocket, Vitest `4.0.8`.
@@ -42,15 +42,15 @@
 - **`authGuard` (`core/guards/auth.guard.ts`):** Verifica `authService.isAuthenticated()`. Si no está autenticado, redirige a `/login?returnUrl=<url>`. Si está autenticado pero su rol no está en `data.roles` (buscando recursivamente en rutas padre), redirige a `/unauthorized`.
 - **`jwtInterceptor` (`core/interceptors/jwt.interceptor.ts`):** Lee `localStorage.getItem('tdn_jwt_token')` e inyecta `Authorization: Bearer <token>` **únicamente** en URLs internas (`/api` o `environment.apiUrl`), excluyendo `/api/auth/login`, `/forgot-password`, `/reset-password` y rutas públicas `/api/tienda/`. Registra errores vía `LoggerService`.
 - **`errorInterceptor` (`core/interceptors/error.interceptor.ts`):**
-  - En `401` (fuera de `/auth/login` y `/auth/logout`): ejecuta `authService.logout(true)` para limpiar sesión sin bucle circular.
-  - En `403` y `400..499`: extrae `error.error?.detalles || error.error?.mensaje || error.error?.message` y dispara toast con `NotificationService.error(...)`.
+  - En `401` (fuera de `/auth/login`, `/auth/logout`, `/auth/reset-password`, `/auth/forgot-password` y `/tienda/`): ejecuta `authService.logout(true)` para limpiar sesión sin bucle circular.
+  - En `403` y `400..499` (fuera de rutas públicas/auth): extrae `error.error?.detalles || error.error?.mensaje || error.error?.message` y dispara toast con `NotificationService.error(...)`.
 
 ---
 
 ## 3. Catálogo de Servicios (`src/app/core/services/`)
 | Servicio | Endpoints Backend que Consume | Signals / Estado Expuesto | Responsabilidad Principal |
 | :--- | :--- | :--- | :--- |
-| `AuthService` | `POST /auth/login`, `POST /auth/logout`, `POST /auth/forgot-password`, `PATCH /auth/reset-password` | `currentUser`, `currentUserName`, `currentUserInitials` | Gestión de sesión en `localStorage` (`tdn_jwt_token`), decodificación de rol y redirección post-login. |
+| `AuthService` | `POST /auth/login`, `POST /auth/logout`, `POST /auth/forgot-password`, `PATCH /auth/reset-password` | `currentUser`, `currentUserName`, `currentUserInitials` | Gestión de sesión JWT fail-closed (`exp` finito requerido, `getRole()` sin fallback manipulable en `localStorage`, limpieza de `CajaService`/`OperacionService`/`OfflineQueueService`/`AdminNotificacionesService` vía `Injector` al cerrar sesión). |
 | `CajaService` | `GET /turnos/activo`, `POST /turnos/abrir`, `POST /turnos/cerrar`, `POST /turnos/{id}/arqueo`, `GET /turnos` | `turnoActual` | Apertura de turno, consulta de turno activo (cierre ciego), arqueo por denominaciones y cierre de caja. |
 | `ClienteService` | `GET /clientes/documento/{doc}`, `POST /clientes`, `PUT /clientes/{id}` | — | Búsqueda de adulto responsable por documento y registro/actualización junto con sus menores. |
 | `AtraccionService` | `GET /atracciones`, `GET /atracciones/activas`, `GET /ventas/catalogo`, `GET /atracciones/{id}`, `POST /atracciones`, `PUT /atracciones/{id}`, `DELETE /atracciones/{id}` | — | CRUD de atracciones, consulta de atracciones activas y carga del catálogo de venta POS con tarifas y cupos en tiempo real. |
@@ -71,9 +71,9 @@
 | `ConfiguracionService` | `GET /configuracion`, `PUT /configuracion` | — | Lectura y actualización de datos fiscales del parque, ancho de papel y tiempo de gracia. |
 | `UsuarioService` | `GET/POST/PUT/DELETE /usuarios` | — | Gestión de colaboradores (`ADMINISTRADOR`, `TAQUILLERO`, `OPERARIO`). |
 | `NotificationService` / `SoundNotificationService` / `PosAudioService` | *(UI / Web Audio API)* | `sonidoHabilitado`, `vibracionHabilitada` | Toasts (`ToastNotificationComponent`), sonidos de confirmación de pago POS, beep de escaneo QR y alarma sonora/vibración de tiempo agotado. |
-| `TiendaService` | `GET /tienda/catalogo`, `POST /tienda/comprar`, `GET /tienda/mis-boletos`, `GET /tienda/configuracion`, `GET /tienda/alquileres/catalogo`, `POST /tienda/alquileres/reservar`, `GET /tienda/alquileres/consultar` | `catalogo`, `cargandoCatalogo`, `configPublica`, `paquetesAlquiler`, `cargandoAlquileres`, `carrito`, `carritoAbierto`, `porcentajeImpuesto` (default `0`), `ordenReciente`, `boletasLocales` | Gestión del portal de compras públicas (cabecera `Idempotency-Key` en `/comprar` y `/alquileres/reservar`, boletas con `imagenUrl` e IVA incluido, configuración comercial pública y catálogo/reservas de Alquiler para Fiestas). |
+| `TiendaService` | `GET /tienda/catalogo`, `POST /tienda/comprar`, `GET /tienda/mis-boletos`, `GET /tienda/configuracion`, `GET /tienda/alquileres/catalogo`, `POST /tienda/alquileres/reservar`, `GET /tienda/alquileres/consultar` | `catalogo`, `cargandoCatalogo`, `configPublica`, `paquetesAlquiler`, `cargandoAlquileres`, `carrito`, `carritoAbierto`, `porcentajeImpuesto` (default `0`), `ordenReciente`, `boletasLocales` | Portal público (`TIENDA_CONFIG_PUBLICA_DEFAULT` centralizado en `tienda.model.ts`, `Idempotency-Key`, caché local de boletas/orden con TTL de 24h y `limpiarBoletosLocales()`). |
 | `AlquilerAdminService` | `GET/POST/PUT/PATCH /admin/alquileres/paquetes`, `GET/PATCH /admin/alquileres/reservas` | — | Administración unificada de paquetes de alquiler y reservas de fiestas desde `/admin/configuracion`. |
-| `AdminNotificacionesService` | *(Agrega `ReporteAtraccionService.listar()` + `AlquilerAdminService.listarReservas('PENDIENTE')`)* | `notificaciones`, `cargando`, `error`, `leidasIds`, `totalNoLeidas`, `hasUnread`, `totalNovedades`, `totalAlquileres` | Centro de notificaciones en `AdminLayoutComponent`: combina novedades/daños sin resolver y reservas/cotizaciones de fiestas pendientes con persistencia local de leídas. |
+| `AdminNotificacionesService` | *(Agrega `ReporteAtraccionService.listar()` + `AlquilerAdminService.listarReservas('PENDIENTE')`)* | `notificaciones`, `cargando`, `error`, `leidasIds`, `totalNoLeidas`, `hasUnread`, `totalNovedades`, `totalAlquileres` | Centro de notificaciones con `Subject + switchMap` (`cargar()` cancela peticiones solapadas, `limpiarEstado()` en logout) y pausa de polling mientras `document.hidden`. |
 
 ---
 
@@ -121,3 +121,7 @@
 | Ajustar reportes financieros, gráficas o auditoría | `core/services/reporte.service.ts`, `core/services/auditoria.service.ts`, `features/admin/pages/reportes/`, `features/admin/pages/auditoria/` |
 | Configurar proxy dev hacia backend local | `proxy.conf.json`, `angular.json`, `src/environments/environment.development.ts` |
 | Ejecutar pruebas unitarias | `npm test` (o `npx vitest run src/app/ruta/archivo.spec.ts`) |
+
+## 6. Hardening Infraestructura y Correcciones P0/P1/P2 (2026-12-01)
+- **Infraestructura Web / Docker (`nginx.conf`, `nginx-security-headers.conf`, `nginx.lan.conf`, `docker-entrypoint.sh`, `Dockerfile`, `src/index.html`):** `:80` redirige a `https://$host$request_uri` (sin `$http_host`); `:443` aplica TLSv1.2/TLSv1.3 moderno, HSTS, `server_tokens off`, `Permissions-Policy "camera=(self)..."` para el escáner QR y CSP estricta sin `unsafe-inline` en `script-src` (eliminado `onload` inline en `index.html`) incluidos también en cada `location` con `add_header`. Certificados autogenerados en arranque en `docker-entrypoint.sh` (o perfil opcional `NGINX_PROFILE=lan` HTTP).
+- **Correcciones Funcionales/UI:** `AtraccionFormComponent` encadena guardado de atracción + tarifas con `switchMap` y propaga errores antes de cerrar; `OperacionOfflineSyncService` preserva acciones diferidas si falla `INICIAR_SESION` offline (`status === 0`) y resetea lock en `finalize`; `TiendaAdminPanelComponent` cancela filtros previos con `switchMap`, limpia `edicionesReserva`, admite `precio = 0` y agrega `appDialogA11y`; `MisBoletosComponent` usa `takeUntilDestroyed` e incluye botón para limpiar boletas del dispositivo; `ResetPasswordComponent` remueve `?token=` de la URL con `replaceUrl: true`; `ScannerQrComponent`/`OperacionService` soportan `correoSupervisor` opcional en sobreaforo; `ConfiguracionComponent` valida URL HTTPS de Google Maps; `AuditoriaComponent` usa `LoggerService`; `AlquilerReservaModalComponent` maneja rechazo de `navigator.clipboard.writeText`.
