@@ -233,5 +233,46 @@ class ConfiguracionParqueServiceTest {
                 TransactionSynchronizationManager.clearSynchronization();
             }
         }
+
+        @Test
+        @DisplayName("Debe rechazar googleMapsUrl con esquema o dominio no permitido y aceptar URLs HTTPS de Google Maps")
+        void testActualizarConfiguracion_ValidacionGoogleMapsUrl() {
+            when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(configuracionExistente));
+            when(repository.save(any(ConfiguracionParque.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            for (String urlInvalida : List.of(
+                    "http://maps.google.com/?q=Territorio",
+                    "javascript:alert(1)",
+                    "https://evil.example/maps?q=Territorio"
+            )) {
+                ConfiguracionParqueDTO invalida = ConfiguracionParqueDTO.builder()
+                        .nombreComercial("Territorio de Niños")
+                        .googleMapsUrl(urlInvalida)
+                        .tiempoGraciaGeneralSegundos(60)
+                        .aplicaImpuesto(true)
+                        .porcentajeImpuesto(new BigDecimal("19.00"))
+                        .build();
+                assertThrows(
+                        com.software.territoriodeninos.exception.ReglaNegocioException.class,
+                        () -> configuracionParqueService.actualizarConfiguracion(invalida)
+                );
+            }
+
+            for (String urlValida : List.of(
+                    "https://maps.google.com/?q=Territorio",
+                    "https://www.google.com/maps/place/Territorio",
+                    "https://maps.app.goo.gl/abc123"
+            )) {
+                ConfiguracionParqueDTO valida = ConfiguracionParqueDTO.builder()
+                        .nombreComercial("Territorio de Niños")
+                        .googleMapsUrl(urlValida)
+                        .tiempoGraciaGeneralSegundos(60)
+                        .aplicaImpuesto(true)
+                        .porcentajeImpuesto(new BigDecimal("19.00"))
+                        .build();
+                ConfiguracionParqueDTO guardado = configuracionParqueService.actualizarConfiguracion(valida);
+                assertEquals(urlValida, guardado.getGoogleMapsUrl());
+            }
+        }
     }
 }

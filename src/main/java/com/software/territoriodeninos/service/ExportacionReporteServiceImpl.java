@@ -50,25 +50,25 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
         TipoReporteExportacion tipo = validarTipoYRango(tipoReporte, inicio, fin);
 
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-            Document document = new Document(PageSize.A4.rotate(), 25, 25, 25, 25);
-            PdfWriter.getInstance(document, baos);
+            try (Document document = new Document(PageSize.A4.rotate(), 25, 25, 25, 25)) {
+                PdfWriter.getInstance(document, baos);
+                document.open();
 
-            document.open();
+                // Encabezado institucional dinámico (HU-39.02)
+                agregarEncabezadoInstitucional(document, tipo.name());
 
-            // Encabezado institucional dinámico (HU-39.02)
-            agregarEncabezadoInstitucional(document, tipo.name());
-
-            switch (tipo) {
-                case ROTACION -> generarTablaPdfRotacion(document, inicio, fin);
-                case INCIDENTES -> generarTablaPdfIncidentes(document, inicio, fin, atraccionId);
-                case TURNOS -> generarTablaPdfTurnos(document, inicio, fin, usuarioId);
+                switch (tipo) {
+                    case ROTACION -> generarTablaPdfRotacion(document, inicio, fin);
+                    case INCIDENTES -> generarTablaPdfIncidentes(document, inicio, fin, atraccionId);
+                    case TURNOS -> generarTablaPdfTurnos(document, inicio, fin, usuarioId);
+                }
             }
-
-            document.close();
             return baos.toByteArray();
+        } catch (ReglaNegocioException ex) {
+            throw ex;
         } catch (Exception ex) {
             log.error("Error al exportar reporte PDF [{}]: {}", tipo, ex.getMessage(), ex);
-            throw new ReglaNegocioException("Error en la maquetación y generación del reporte PDF.");
+            throw new IllegalStateException("Error en la maquetación y generación del reporte PDF.");
         }
     }
 
@@ -80,31 +80,32 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
             // Marca UTF-8 BOM para compatibilidad nativa con Microsoft Excel (HU-39.04)
             baos.write(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF});
 
-            StringWriter sw = new StringWriter();
-            PrintWriter pw = new PrintWriter(sw);
-
-            switch (tipo) {
-                case ROTACION -> generarCsvRotacion(pw, inicio, fin);
-                case INCIDENTES -> generarCsvIncidentes(pw, inicio, fin, atraccionId);
-                case TURNOS -> generarCsvTurnos(pw, inicio, fin, usuarioId);
+            try (StringWriter sw = new StringWriter(); PrintWriter pw = new PrintWriter(sw)) {
+                switch (tipo) {
+                    case ROTACION -> generarCsvRotacion(pw, inicio, fin);
+                    case INCIDENTES -> generarCsvIncidentes(pw, inicio, fin, atraccionId);
+                    case TURNOS -> generarCsvTurnos(pw, inicio, fin, usuarioId);
+                }
+                pw.flush();
+                baos.write(sw.toString().getBytes(StandardCharsets.UTF_8));
             }
-
-            pw.flush();
-            baos.write(sw.toString().getBytes(StandardCharsets.UTF_8));
             return baos.toByteArray();
+        } catch (ReglaNegocioException ex) {
+            throw ex;
         } catch (Exception ex) {
             log.error("Error al exportar reporte CSV [{}]: {}", tipo, ex.getMessage(), ex);
-            throw new ReglaNegocioException("Error al generar el archivo CSV.");
+            throw new IllegalStateException("Error al generar el archivo CSV.");
         }
     }
 
     private TipoReporteExportacion validarTipoYRango(String tipoReporte, LocalDateTime inicio, LocalDateTime fin) {
         TipoReporteExportacion tipo = TipoReporteExportacion.fromString(tipoReporte);
-        if (inicio != null && fin != null) {
-            if (inicio.isAfter(fin)) {
+        if (inicio != null) {
+            LocalDateTime finEfectivo = fin != null ? fin : LocalDateTime.now();
+            if (fin != null && inicio.isAfter(fin)) {
                 throw new ReglaNegocioException("La fecha de inicio no puede ser posterior a la fecha de fin.");
             }
-            if (ChronoUnit.DAYS.between(inicio, fin) > MAX_RANGO_DIAS) {
+            if (ChronoUnit.DAYS.between(inicio, finEfectivo) > MAX_RANGO_DIAS) {
                 throw new ReglaNegocioException("El rango máximo permitido para exportación es de " + MAX_RANGO_DIAS + " días.");
             }
         }
@@ -352,64 +353,67 @@ public class ExportacionReporteServiceImpl implements ExportacionReporteService 
         List<ReporteTurnoDTO> turnos = conciliacionTurnoService.obtenerReporteTurnos(inicio, fin, usuarioId);
 
         pw.println("ID_TURNO;CAJERO;FECHA_APERTURA;FECHA_CIERRE;BASE_INICIAL;VENTAS_EFECTIVO;VENTAS_ELECTRONICO;TOTAL_ESPERADO;MONTO_REPORTADO;DIFERENCIA;ESTADO_CONCILIACION");
-        CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv());
-        for (ReporteTurnoDTO t : turnos) {
-            printer.printRecord(
-                    t.turnoId(),
-                    sanitizarCeldaCsv(t.nombreCajero()),
-                    t.fechaApertura() != null ? t.fechaApertura().format(FECHA_FMT) : "",
-                    t.fechaCierre() != null ? t.fechaCierre().format(FECHA_FMT) : "",
-                    escalarMoneda(t.baseInicial()),
-                    escalarMoneda(t.ventasEfectivoSistema()),
-                    escalarMoneda(t.ventasElectronicoSistema()),
-                    escalarMoneda(t.totalEsperadoEfectivo()),
-                    escalarMoneda(t.montoFisicoDeclarado()),
-                    escalarMoneda(t.diferencia()),
-                    t.estadoConciliacion() != null ? t.estadoConciliacion().name() : ""
-            );
+        try (CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv())) {
+            for (ReporteTurnoDTO t : turnos) {
+                printer.printRecord(
+                        t.turnoId(),
+                        sanitizarCeldaCsv(t.nombreCajero()),
+                        t.fechaApertura() != null ? t.fechaApertura().format(FECHA_FMT) : "",
+                        t.fechaCierre() != null ? t.fechaCierre().format(FECHA_FMT) : "",
+                        escalarMoneda(t.baseInicial()),
+                        escalarMoneda(t.ventasEfectivoSistema()),
+                        escalarMoneda(t.ventasElectronicoSistema()),
+                        escalarMoneda(t.totalEsperadoEfectivo()),
+                        escalarMoneda(t.montoFisicoDeclarado()),
+                        escalarMoneda(t.diferencia()),
+                        t.estadoConciliacion() != null ? t.estadoConciliacion().name() : ""
+                );
+            }
+            printer.flush();
         }
-        printer.flush();
     }
 
     private void generarCsvRotacion(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin) throws IOException {
         List<RotacionAtraccionDTO> rotacion = conciliacionTurnoService.obtenerRotacionAtracciones(inicio, fin, "MENSUAL", "USOS");
 
         pw.println("ID_ATRACCION;NOMBRE;TIPO;CAPACIDAD_MAXIMA;TOTAL_USOS;INGRESOS_BRUTOS;TIEMPO_PROMEDIO_MIN;PORCENTAJE_OCUPACION;HORA_PICO");
-        CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv());
-        for (RotacionAtraccionDTO r : rotacion) {
-            printer.printRecord(
-                    r.atraccionId(),
-                    sanitizarCeldaCsv(r.nombreAtraccion()),
-                    r.tipoAtraccion() != null ? r.tipoAtraccion().name() : "",
-                    r.capacidadMaxima(),
-                    r.cantidadTotalUsos(),
-                    escalarMoneda(r.ingresosBrutos()),
-                    escalarDouble(r.tiempoPromedioMinutos()),
-                    escalarDouble(r.porcentajeOcupacion()),
-                    sanitizarCeldaCsv(r.horaMayorAfluencia())
-            );
+        try (CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv())) {
+            for (RotacionAtraccionDTO r : rotacion) {
+                printer.printRecord(
+                        r.atraccionId(),
+                        sanitizarCeldaCsv(r.nombreAtraccion()),
+                        r.tipoAtraccion() != null ? r.tipoAtraccion().name() : "",
+                        r.capacidadMaxima(),
+                        r.cantidadTotalUsos(),
+                        escalarMoneda(r.ingresosBrutos()),
+                        escalarDouble(r.tiempoPromedioMinutos()),
+                        escalarDouble(r.porcentajeOcupacion()),
+                        sanitizarCeldaCsv(r.horaMayorAfluencia())
+                );
+            }
+            printer.flush();
         }
-        printer.flush();
     }
 
     private void generarCsvIncidentes(PrintWriter pw, LocalDateTime inicio, LocalDateTime fin, Long atraccionId) throws IOException {
         ResumenIncidentesAuditoriaDTO resumen = auditoriaOperacionService.consultarIncidentes(inicio, fin, atraccionId, null);
 
         pw.println("ID_INCIDENTE;ATRACCION;TIPO_PAUSA;MOTIVO;OPERARIO;FECHA_INICIO;FECHA_FIN;DURACION_SEGUNDOS;DURACION_MINUTOS");
-        CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv());
-        for (IncidenteDetalleDTO inc : resumen.incidentes()) {
-            printer.printRecord(
-                    inc.incidenteId(),
-                    sanitizarCeldaCsv(inc.atraccionNombre()),
-                    sanitizarCeldaCsv(inc.tipoPausa()),
-                    sanitizarCeldaCsv(inc.motivo()),
-                    sanitizarCeldaCsv(inc.operarioNombre()),
-                    inc.fechaInicioPausa() != null ? inc.fechaInicioPausa().format(FECHA_FMT) : "",
-                    inc.fechaFinPausa() != null ? inc.fechaFinPausa().format(FECHA_FMT) : "",
-                    inc.duracionSegundos(),
-                    escalarDouble(inc.duracionMinutos())
-            );
+        try (CSVPrinter printer = new CSVPrinter(pw, construirFormatoCsv())) {
+            for (IncidenteDetalleDTO inc : resumen.incidentes()) {
+                printer.printRecord(
+                        inc.incidenteId(),
+                        sanitizarCeldaCsv(inc.atraccionNombre()),
+                        sanitizarCeldaCsv(inc.tipoPausa()),
+                        sanitizarCeldaCsv(inc.motivo()),
+                        sanitizarCeldaCsv(inc.operarioNombre()),
+                        inc.fechaInicioPausa() != null ? inc.fechaInicioPausa().format(FECHA_FMT) : "",
+                        inc.fechaFinPausa() != null ? inc.fechaFinPausa().format(FECHA_FMT) : "",
+                        inc.duracionSegundos(),
+                        escalarDouble(inc.duracionMinutos())
+                );
+            }
+            printer.flush();
         }
-        printer.flush();
     }
 }

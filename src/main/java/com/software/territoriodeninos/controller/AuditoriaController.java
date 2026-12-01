@@ -21,7 +21,7 @@ public class AuditoriaController implements AuditoriaApi {
 
     @Override
     @GetMapping("/tickets/{criterio}")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<List<TimelineTicketDTO>> consultarTimelineTicket(
             @PathVariable String criterio
     ) {
@@ -31,7 +31,7 @@ public class AuditoriaController implements AuditoriaApi {
 
     @Override
     @GetMapping("/incidentes")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<ResumenIncidentesAuditoriaDTO> consultarIncidentes(
             @RequestParam(required = false) String fechaInicio,
             @RequestParam(required = false) String fechaFin,

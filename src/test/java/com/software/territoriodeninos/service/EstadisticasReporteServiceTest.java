@@ -38,7 +38,7 @@ class EstadisticasReporteServiceTest {
     private EstadisticasReporteServiceImpl estadisticasReporteService;
 
     @Test
-    @DisplayName("Debe agregar horas pico en 12 franjas horarias entre 08:00 y 20:00 (HU-40.02)")
+    @DisplayName("Debe agregar horas pico en 13 franjas horarias entre 08:00 y 21:00 (HU-40.02)")
     void testObtenerHorasPico() {
         List<Object[]> mockHoras = new ArrayList<>();
         mockHoras.add(new Object[]{10, 2L});
@@ -52,7 +52,7 @@ class EstadisticasReporteServiceTest {
         assertThat(grafico).isNotNull();
         assertThat(grafico.titulo()).isEqualTo("Horas Pico de Afluencia");
         assertThat(grafico.totalAcumulado()).isEqualTo(3.0);
-        assertThat(grafico.dataset().puntos()).hasSize(12); // Franjas de 8 a 19
+        assertThat(grafico.dataset().puntos()).hasSize(13); // Franjas de 8 a 20
 
         // Validar franja 10:00 - 11:00 con 2 sesiones y 66.67%
         var p10 = grafico.dataset().puntos().stream()

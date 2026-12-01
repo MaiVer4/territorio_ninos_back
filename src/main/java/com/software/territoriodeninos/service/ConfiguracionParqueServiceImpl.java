@@ -2,16 +2,23 @@ package com.software.territoriodeninos.service;
 
 import com.software.territoriodeninos.dto.ConfiguracionParqueDTO;
 import com.software.territoriodeninos.entity.ConfiguracionParque;
+import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.ConfiguracionParqueRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.util.Locale;
 
 @Slf4j
 @Service
@@ -20,6 +27,9 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
 
     private final ConfiguracionParqueRepository repository;
     private OperacionWebSocketPublisher webSocketPublisher;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private PlatformTransactionManager transactionManager;
 
     @Autowired(required = false)
     public void setWebSocketPublisher(OperacionWebSocketPublisher webSocketPublisher) {
@@ -77,7 +87,7 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
             config.setFacebookHandle(dto.getFacebookHandle().trim());
         }
         if (dto.getGoogleMapsUrl() != null && !dto.getGoogleMapsUrl().isBlank()) {
-            config.setGoogleMapsUrl(dto.getGoogleMapsUrl().trim());
+            config.setGoogleMapsUrl(validarGoogleMapsUrl(dto.getGoogleMapsUrl().trim()));
         }
         if (dto.getPromoMiercolesActiva() != null) {
             config.setPromoMiercolesActiva(dto.getPromoMiercolesActiva());
@@ -138,12 +148,39 @@ public class ConfiguracionParqueServiceImpl implements ConfiguracionParqueServic
                 .build();
     }
 
+    private String validarGoogleMapsUrl(String url) {
+        try {
+            URI uri = URI.create(url);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                throw new ReglaNegocioException("La URL de Google Maps debe utilizar protocolo HTTPS.");
+            }
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+            String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.ROOT) : "";
+            boolean valido = "maps.google.com".equals(host)
+                    || "maps.app.goo.gl".equals(host)
+                    || (("www.google.com".equals(host) || "google.com".equals(host)) && path.startsWith("/maps"))
+                    || ("goo.gl".equals(host) && path.startsWith("/maps"));
+            if (!valido) {
+                throw new ReglaNegocioException("La URL proporcionada no corresponde a un enlace válido de Google Maps.");
+            }
+            return url;
+        } catch (IllegalArgumentException ex) {
+            throw new ReglaNegocioException("Formato inválido para la URL de Google Maps.");
+        }
+    }
+
     private ConfiguracionParque crearConfiguracionPorDefecto() {
         ConfiguracionParque defaultConf = construirEntidadPorDefecto();
-        try {
+        if (transactionManager == null) {
             return repository.save(defaultConf);
-        } catch (DataAccessException ex) {
-            log.warn("No se pudo persistir configuración por defecto (se reintenta lectura o se retorna default en memoria): {}", ex.getMessage());
+        }
+        try {
+            TransactionTemplate requiresNewTx = new TransactionTemplate(transactionManager);
+            requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            ConfiguracionParque creada = requiresNewTx.execute(status -> repository.save(defaultConf));
+            return creada != null ? creada : defaultConf;
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Creación concurrente de configuración por defecto detectada; consultando registro singleton.");
             return repository.findFirstByOrderByIdAsc().orElse(defaultConf);
         }
     }

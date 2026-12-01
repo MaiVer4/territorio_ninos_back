@@ -145,29 +145,29 @@ class ExportacionReporteServiceTest {
     }
 
     @Test
-    @DisplayName("Debe lanzar ReglaNegocioException con mensaje seguro sin filtrar detalles internos en error PDF (P2-4)")
+    @DisplayName("Debe lanzar IllegalStateException con mensaje seguro sin filtrar detalles internos en error PDF (P2-4)")
     void testExportarPdf_conErrorInterno_lanzaMensajeSanitizado() {
         when(conciliacionTurnoService.obtenerReporteTurnos(any(), any(), any()))
                 .thenThrow(new RuntimeException("Detalle sensible interno de base de datos"));
 
-        org.junit.jupiter.api.Assertions.assertThrows(
-                com.software.territoriodeninos.exception.ReglaNegocioException.class,
-                () -> exportacionReporteService.exportarPdf("TURNOS", null, null, null, null),
-                "Error en la maquetación y generación del reporte PDF."
+        IllegalStateException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> exportacionReporteService.exportarPdf("TURNOS", null, null, null, null)
         );
+        assertThat(ex.getMessage()).isEqualTo("Error en la maquetación y generación del reporte PDF.");
     }
 
     @Test
-    @DisplayName("Debe lanzar ReglaNegocioException con mensaje seguro sin filtrar detalles internos en error CSV (P2-4)")
+    @DisplayName("Debe lanzar IllegalStateException con mensaje seguro sin filtrar detalles internos en error CSV (P2-4)")
     void testExportarCsv_conErrorInterno_lanzaMensajeSanitizado() {
         when(conciliacionTurnoService.obtenerReporteTurnos(any(), any(), any()))
                 .thenThrow(new RuntimeException("Detalle sensible interno"));
 
-        org.junit.jupiter.api.Assertions.assertThrows(
-                com.software.territoriodeninos.exception.ReglaNegocioException.class,
-                () -> exportacionReporteService.exportarCsv("TURNOS", null, null, null, null),
-                "Error al generar el archivo CSV."
+        IllegalStateException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> exportacionReporteService.exportarCsv("TURNOS", null, null, null, null)
         );
+        assertThat(ex.getMessage()).isEqualTo("Error al generar el archivo CSV.");
     }
 
     @Test

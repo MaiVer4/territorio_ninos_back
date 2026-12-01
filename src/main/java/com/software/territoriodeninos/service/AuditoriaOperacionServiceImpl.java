@@ -198,8 +198,11 @@ public class AuditoriaOperacionServiceImpl implements AuditoriaOperacionService 
         long inactividadTecnicaSeg = 0L;
         long inactividadTotalSeg = 0L;
 
-        List<Object[]> totalesSql = logIncidentePausaRepository.sumInactividadPorTipoPausa(fechaInicio, fechaFin, atraccionId);
-        boolean usarTotalesSql = totalesSql != null && !totalesSql.isEmpty();
+        boolean truncadoPorLimite = logs.size() >= 500;
+        List<Object[]> totalesSql = !truncadoPorLimite
+                ? logIncidentePausaRepository.sumInactividadPorTipoPausa(fechaInicio, fechaFin, atraccionId)
+                : Collections.emptyList();
+        boolean usarTotalesSql = !truncadoPorLimite && totalesSql != null && !totalesSql.isEmpty();
         if (usarTotalesSql) {
             for (Object[] row : totalesSql) {
                 if (row == null || row.length < 2 || row[1] == null) continue;

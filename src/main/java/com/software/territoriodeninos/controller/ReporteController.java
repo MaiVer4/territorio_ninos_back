@@ -34,7 +34,7 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/turnos")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<List<ReporteTurnoDTO>> obtenerReporteTurnos(
             @RequestParam(required = false) String fechaInicio,
             @RequestParam(required = false) String fechaFin,
@@ -50,7 +50,7 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/turnos/{id}/detalle")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<DetalleTurnoAuditadoDTO> obtenerDetalleTurno(
             @PathVariable Long id
     ) {
@@ -60,7 +60,7 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/rotacion-atracciones")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<List<RotacionAtraccionDTO>> obtenerRotacionAtracciones(
             @RequestParam(required = false) String fechaInicio,
             @RequestParam(required = false) String fechaFin,
@@ -82,7 +82,7 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/exportar/pdf")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<byte[]> exportarPdf(
             @RequestParam(required = false, defaultValue = "TURNOS") String tipoReporte,
             @RequestParam(required = false) String fechaInicio,
@@ -104,7 +104,7 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/exportar/csv")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<byte[]> exportarCsv(
             @RequestParam(required = false, defaultValue = "TURNOS") String tipoReporte,
             @RequestParam(required = false) String fechaInicio,
@@ -126,7 +126,7 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/graficos/horas-pico")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<GraficoTendenciaDTO> obtenerHorasPico(
             @RequestParam(required = false) String fechaInicio,
             @RequestParam(required = false) String fechaFin
@@ -139,7 +139,7 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/graficos/metodos-pago")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<GraficoTendenciaDTO> obtenerMetodosPago(
             @RequestParam(required = false) String fechaInicio,
             @RequestParam(required = false) String fechaFin
@@ -152,14 +152,14 @@ public class ReporteController implements ReporteApi {
 
     @Override
     @GetMapping("/graficos/evolucion-ingresos")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<GraficoTendenciaDTO> obtenerEvolucionIngresos() {
         GraficoTendenciaDTO grafico = estadisticasReporteService.obtenerEvolucionIngresosUltimos7Dias();
         return ResponseEntity.ok(grafico);
     }
 
     @GetMapping("/graficos")
-    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<ReporteGraficosDTO> obtenerDatosGraficos(
             @RequestParam(required = false, defaultValue = "HOY") String periodo,
             @RequestParam(required = false) String fechaInicio,

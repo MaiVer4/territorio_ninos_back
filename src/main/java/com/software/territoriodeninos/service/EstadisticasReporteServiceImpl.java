@@ -3,10 +3,8 @@ package com.software.territoriodeninos.service;
 import com.software.territoriodeninos.dto.ReporteGraficosDTO;
 import com.software.territoriodeninos.dto.DatasetGraficoDTO;
 import com.software.territoriodeninos.dto.GraficoTendenciaDTO;
-import com.software.territoriodeninos.entity.Venta;
 import com.software.territoriodeninos.repository.SesionJuegoRepository;
 import com.software.territoriodeninos.repository.VentaRepository;
-import com.software.territoriodeninos.util.EstadoVenta;
 import com.software.territoriodeninos.util.FechaParametroUtil;
 import com.software.territoriodeninos.util.MetodoPago;
 import lombok.RequiredArgsConstructor;
@@ -35,9 +33,9 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
 
         List<Object[]> rawHoras = sesionJuegoRepository.countSesionesPorHoraEnPeriodo(fechaInicio, fechaFin);
 
-        // Agrupación en intervalos de 1 hora entre las 08:00 y las 20:00 (HU-40.02)
+        // Agrupación en intervalos de 1 hora entre las 08:00 y las 21:00 (HU-40.02)
         Map<Integer, Long> conteoPorHora = new HashMap<>();
-        for (int h = 8; h < 20; h++) {
+        for (int h = 8; h < 21; h++) {
             conteoPorHora.put(h, 0L);
         }
 
@@ -49,7 +47,7 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
                 }
                 int hour = ((Number) row[0]).intValue();
                 long cantidad = ((Number) row[1]).longValue();
-                if (hour >= 8 && hour < 20) {
+                if (hour >= 8 && hour < 21) {
                     conteoPorHora.put(hour, conteoPorHora.get(hour) + cantidad);
                     totalEnRango += cantidad;
                 }
@@ -57,7 +55,7 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
         }
 
         List<DatasetGraficoDTO.PuntoGraficoDTO> puntos = new ArrayList<>();
-        for (int h = 8; h < 20; h++) {
+        for (int h = 8; h < 21; h++) {
             long conteo = conteoPorHora.get(h);
             double pct = totalEnRango > 0
                     ? BigDecimal.valueOf((conteo * 100.0) / totalEnRango).setScale(2, RoundingMode.HALF_UP).doubleValue()
@@ -72,7 +70,7 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
         }
 
         DatasetGraficoDTO dataset = DatasetGraficoDTO.builder()
-                .nombreSerie("Afluencia de Menores por Franja Horaria (08:00 - 20:00)")
+                .nombreSerie("Afluencia de Menores por Franja Horaria (08:00 - 21:00)")
                 .puntos(puntos)
                 .build();
 
@@ -294,11 +292,6 @@ public class EstadisticasReporteServiceImpl implements EstadisticasReporteServic
                 .distribucionMetodosPago(metodos)
                 .evolucionMensual(evolucionMensual)
                 .build();
-    }
-
-    private boolean esVentaValida(Venta venta) {
-        return venta.getFechaVenta() != null
-                && (venta.getEstadoVenta() == EstadoVenta.PAGADO || venta.getEstadoVenta() == EstadoVenta.COMPLETADA);
     }
 
     static LocalDateTime[] resolverRango(String periodo, String fechaInicio, String fechaFin) {
