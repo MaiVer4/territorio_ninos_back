@@ -43,8 +43,8 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
         "detalleVenta.venta.turnoCaja",
         "menor"
     })
-    @Query("SELECT t FROM Ticket t WHERE CAST(t.uuidCodigo AS string) LIKE LOWER(CONCAT(:prefix, '%'))")
-    List<Ticket> findByUuidCodigoStartingWith(@Param("prefix") String prefix);
+    @Query("SELECT t FROM Ticket t WHERE LOWER(CAST(t.uuidCodigo AS string)) LIKE LOWER(CONCAT(:prefix, '%'))")
+    List<Ticket> findByUuidCodigoStartingWith(@Param("prefix") String prefix, Pageable pageable);
 
 @EntityGraph(attributePaths = {"detalleVenta", "detalleVenta.atraccion", "detalleVenta.venta", "detalleVenta.venta.cliente", "menor"})
     List<Ticket> findByDetalleVentaVentaIdOrderByFechaEmisionAsc(Long ventaId);

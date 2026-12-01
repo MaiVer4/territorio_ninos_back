@@ -78,6 +78,12 @@ class TicketCicloVidaIntegrationTest {
     @Autowired
     private ConfiguracionParqueRepository configuracionParqueRepository;
 
+    @Autowired
+    private UsuarioRepository usuarioRepository;
+
+    @Autowired
+    private RolRepository rolRepository;
+
     private MockMvc mockMvc;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -89,6 +95,17 @@ class TicketCicloVidaIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        Rol rolTaq = rolRepository.findByNombre(NombreRol.TAQUILLERO)
+                .orElseGet(() -> rolRepository.save(Rol.builder().nombre(NombreRol.TAQUILLERO).descripcion("Taquillero").build()));
+        Usuario taquillero = usuarioRepository.findByCorreo("taquillero@territoriodeninos.com")
+                .orElseGet(() -> usuarioRepository.save(Usuario.builder()
+                        .nombre("Taquillero Ciclo")
+                        .correo("taquillero@territoriodeninos.com")
+                        .password("encoded-password")
+                        .estado(EstadoUsuario.ACTIVO)
+                        .rol(rolTaq)
+                        .build()));
+
         UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                 "taquillero@territoriodeninos.com",
                 "password",
@@ -118,7 +135,7 @@ class TicketCicloVidaIntegrationTest {
         menor = menorRepository.save(menor);
 
         turnoCaja = TurnoCaja.builder()
-                .usuarioId(1L)
+                .usuarioId(taquillero.getId())
                 .montoBase(new BigDecimal("200000.00"))
                 .ventasEfectivoSistema(BigDecimal.ZERO)
                 .fechaApertura(LocalDateTime.now())

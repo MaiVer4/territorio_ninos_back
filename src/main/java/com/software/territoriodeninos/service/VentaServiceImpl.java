@@ -83,6 +83,10 @@ public class VentaServiceImpl implements VentaService {
     private TarifaResolucionService tarifaResolucionService;
 
     @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private TiendaCatalogoService tiendaCatalogoService;
+
+    @Autowired(required = false)
     public void setEstimadorIngresoService(EstimadorIngresoService estimadorIngresoService) {
         this.estimadorIngresoService = estimadorIngresoService;
     }
@@ -193,11 +197,10 @@ public class VentaServiceImpl implements VentaService {
     @Override
     @Transactional(readOnly = true)
     public VentaResponseDTO obtenerVentaPorId(Long id, Authentication auth) {
+        Usuario usuarioAutenticado = authenticatedUserProvider.requerirUsuarioActivo(auth);
         Venta venta = ventaRepository.findById(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Venta no encontrada con ID: " + id));
-        Usuario usuarioAutenticado = resolverUsuarioEnSesion(auth);
-        if (usuarioAutenticado != null && usuarioAutenticado.getRol() != null
-                && NombreRol.TAQUILLERO.equals(usuarioAutenticado.getRol().getNombre())) {
+        if (authenticatedUserProvider.tieneRol(usuarioAutenticado, NombreRol.TAQUILLERO)) {
             TurnoCaja turno = venta.getTurnoCaja();
             if (turno == null || !turno.getUsuarioId().equals(usuarioAutenticado.getId())) {
                 throw new AccessDeniedException("No tiene permisos para consultar ventas de otro cajero o canal.");
@@ -233,9 +236,8 @@ public class VentaServiceImpl implements VentaService {
         TurnoCaja turno = turnoCajaRepository.findById(turnoId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Turno de caja no encontrado con ID: " + turnoId));
 
-        Usuario usuarioAutenticado = resolverUsuarioEnSesion(auth);
-        if (usuarioAutenticado != null && usuarioAutenticado.getRol() != null
-                && NombreRol.TAQUILLERO.equals(usuarioAutenticado.getRol().getNombre())
+        Usuario usuarioAutenticado = authenticatedUserProvider.requerirUsuarioActivo(auth);
+        if (authenticatedUserProvider.tieneRol(usuarioAutenticado, NombreRol.TAQUILLERO)
                 && !turno.getUsuarioId().equals(usuarioAutenticado.getId())) {
             throw new AccessDeniedException("No tiene permisos para ver las ventas de otro cajero.");
         }
@@ -666,32 +668,26 @@ public class VentaServiceImpl implements VentaService {
             BigDecimal ventasActuales = turnoCaja.getVentasEfectivoSistema() != null
                     ? turnoCaja.getVentasEfectivoSistema()
                     : BigDecimal.ZERO;
-            turnoCaja.setVentasEfectivoSistema(ventasActuales.add(montoNormalizado).setScale(2, RoundingMode.HALF_UP));
-            log.info("Balance de ventas en efectivo del turno #{} actualizado a ${}", turnoCaja.getId(), turnoCaja.getVentasEfectivoSistema());
+            BigDecimal nuevoBalance = ventasActuales.add(montoNormalizado).setScale(2, RoundingMode.HALF_UP);
+            log.info("Balance de ventas en efectivo del turno #{} actualizado a ${}", turnoCaja.getId(), nuevoBalance);
         }
     }
 
     private void invalidarCacheAforo() {
-        if (atraccionService != null) {
-            atraccionService.invalidarCacheCatalogo();
+        if (atraccionService != null || tiendaCatalogoService != null) {
+            com.software.territoriodeninos.util.TransaccionUtil.ejecutarDespuesDeCommit(() -> {
+                if (atraccionService != null) {
+                    atraccionService.invalidarCacheCatalogo();
+                }
+                if (tiendaCatalogoService != null) {
+                    tiendaCatalogoService.invalidarCache();
+                }
+            });
         }
-    }
-
-    private Usuario resolverUsuarioEnSesion(Authentication auth) {
-        Usuario usuario = authenticatedUserProvider != null
-                ? authenticatedUserProvider.resolverUsuario(auth).orElse(null)
-                : null;
-        if (usuario == null) {
-            Authentication effectiveAuth = auth != null ? auth : SecurityContextHolder.getContext().getAuthentication();
-            if (effectiveAuth != null && effectiveAuth.isAuthenticated() && !"anonymousUser".equals(effectiveAuth.getPrincipal())) {
-                usuario = usuarioRepository.findByCorreo(effectiveAuth.getName()).orElse(null);
-            }
-        }
-        return usuario;
     }
 
     private TurnoCaja resolverTurnoCajaActivo(Long turnoCajaId, Authentication auth) {
-        Usuario usuarioAutenticado = resolverUsuarioEnSesion(auth);
+        Usuario usuarioAutenticado = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         if (turnoCajaId != null) {
             TurnoCaja turno = turnoCajaRepository.findByIdForUpdate(turnoCajaId)
@@ -700,20 +696,17 @@ public class VentaServiceImpl implements VentaService {
             if (!EstadoTurnoCaja.ABIERTO.equals(turno.getEstado())) {
                 throw new ReglaNegocioException("El turno de caja especificado (ID " + turnoCajaId + ") no se encuentra ABIERTO");
             }
-            if (usuarioAutenticado != null && usuarioAutenticado.getRol() != null
-                    && NombreRol.TAQUILLERO.equals(usuarioAutenticado.getRol().getNombre())
+            if (authenticatedUserProvider.tieneRol(usuarioAutenticado, NombreRol.TAQUILLERO)
                     && !turno.getUsuarioId().equals(usuarioAutenticado.getId())) {
                 throw new AccessDeniedException("No puede registrar ventas en el turno de caja de otro cajero.");
             }
             return turno;
         }
 
-        if (usuarioAutenticado != null) {
-            return turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(usuarioAutenticado.getId(), EstadoTurnoCaja.ABIERTO)
-                    .orElseThrow(() -> new ReglaNegocioException("No se encontró ningún turno de caja ABIERTO para el cajero en sesión"));
-        }
-
-        throw new AccessDeniedException("Se requiere un usuario autenticado o un turno de caja explícito.");
+        return turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(usuarioAutenticado.getId())
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new ReglaNegocioException("No se encontró ningún turno de caja ABIERTO para el cajero en sesión"));
     }
 
     private VentaResponseDTO mapToResponseDTO(Venta v, List<Ticket> tickets) {

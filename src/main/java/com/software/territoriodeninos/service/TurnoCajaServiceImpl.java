@@ -98,10 +98,11 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
     @Transactional
     public TurnoCajaResponseDTO cerrarTurno(CierreCajaDTO dto, Authentication auth) {
         Usuario usuario = obtenerUsuarioYValidarRol(auth);
-        TurnoCaja turnoBase = obtenerTurnoAbiertoPorUsuario(usuario.getId());
-        TurnoCaja turno = turnoCajaRepository.findByIdForUpdate(turnoBase.getId())
-                .or(() -> turnoCajaRepository.findById(turnoBase.getId()))
-                .orElse(turnoBase);
+        TurnoCaja turno = turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(usuario.getId())
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "No se encontró ningún turno de caja abierto para el usuario en sesión."));
 
         if (!EstadoTurnoCaja.ABIERTO.equals(turno.getEstado())) {
             throw new TurnoConflictoException("El turno de caja ya fue cerrado concurrentemente.");
@@ -135,10 +136,10 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
     @Override
     @Transactional(readOnly = true)
     public List<TurnoCajaResponseDTO> obtenerHistorialTurnos(String fecha, Authentication auth) {
-        Usuario usuario = resolverUsuarioEnSesion(auth);
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
         boolean soloPropios = esUsuarioTaquillero(usuario);
 
-        List<TurnoCaja> turnos = consultarTurnosSegunFiltros(fecha, soloPropios, usuario != null ? usuario.getId() : null);
+        List<TurnoCaja> turnos = consultarTurnosSegunFiltros(fecha, soloPropios, usuario.getId());
         Map<Long, String> nombresUsuarios = resolverNombresCajeros(turnos);
 
         return turnos.stream()
@@ -191,29 +192,8 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
     // HELPERS PRIVADOS DE LÓGICA Y SEGURIDAD (SRP)
     // ==========================================
 
-    private Usuario resolverUsuarioEnSesion(Authentication auth) {
-        Usuario usuario = authenticatedUserProvider != null
-                ? authenticatedUserProvider.resolverUsuario(auth).orElse(null)
-                : null;
-        if (usuario == null) {
-            Authentication effectiveAuth = auth != null ? auth : SecurityContextHolder.getContext().getAuthentication();
-            if (effectiveAuth != null && effectiveAuth.isAuthenticated() && !"anonymousUser".equals(effectiveAuth.getPrincipal())) {
-                usuario = usuarioRepository.findByCorreo(effectiveAuth.getName()).orElse(null);
-            }
-        }
-        return usuario;
-    }
-
     private Usuario obtenerUsuarioYValidarRol(Authentication auth) {
-        Authentication effectiveAuth = auth != null ? auth : SecurityContextHolder.getContext().getAuthentication();
-        if (effectiveAuth == null || !effectiveAuth.isAuthenticated() || "anonymousUser".equals(effectiveAuth.getPrincipal())) {
-            throw new AccessDeniedException("Usuario no autenticado");
-        }
-
-        Usuario usuario = resolverUsuarioEnSesion(effectiveAuth);
-        if (usuario == null) {
-            throw new RecursoNoEncontradoException("Usuario no encontrado con correo: " + effectiveAuth.getName());
-        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         NombreRol rolNombre = usuario.getRol() != null ? usuario.getRol().getNombre() : null;
         if (rolNombre != NombreRol.TAQUILLERO && rolNombre != NombreRol.ADMINISTRADOR) {
@@ -229,12 +209,6 @@ public class TurnoCajaServiceImpl implements TurnoCajaService {
         if (turnoActivo.isPresent()) {
             throw new TurnoConflictoException("El usuario ya tiene un turno de caja abierto en simultáneo.");
         }
-    }
-
-    private TurnoCaja obtenerTurnoAbiertoPorUsuario(Long usuarioId) {
-        return turnoCajaRepository
-                .findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(usuarioId, EstadoTurnoCaja.ABIERTO)
-                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró ningún turno de caja abierto para el usuario en sesión."));
     }
 
     private BigDecimal calcularTotalEsperadoEfectivo(TurnoCaja turno) {

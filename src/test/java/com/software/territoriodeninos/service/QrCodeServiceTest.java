@@ -155,4 +155,33 @@ class QrCodeServiceTest {
         assertFalse(base64.isBlank());
         verify(ticketRepository).existsByUuidCodigo(ticketUuid);
     }
+
+    @Test
+    @DisplayName("generarQrTicketPng - Taquillero solo puede generar QR de ventas de su turno")
+    void generarQrTicketPng_taquilleroScopingTurno() {
+        com.software.territoriodeninos.security.AuthenticatedUserProvider authProvider =
+                mock(com.software.territoriodeninos.security.AuthenticatedUserProvider.class);
+        qrCodeService.setAuthenticatedUserProvider(authProvider);
+
+        com.software.territoriodeninos.entity.Usuario cajero = com.software.territoriodeninos.entity.Usuario.builder()
+                .id(5L).nombre("Cajero Uno").correo("cajero@test.com").build();
+        when(authProvider.requerirUsuarioActivo(null)).thenReturn(cajero);
+        when(authProvider.tieneRol(cajero, com.software.territoriodeninos.util.NombreRol.TAQUILLERO)).thenReturn(true);
+
+        com.software.territoriodeninos.entity.Venta ventaSinTurno = com.software.territoriodeninos.entity.Venta.builder().id(1L).build();
+        com.software.territoriodeninos.entity.DetalleVenta dv = com.software.territoriodeninos.entity.DetalleVenta.builder().venta(ventaSinTurno).build();
+        com.software.territoriodeninos.entity.Ticket ticketAjeno = com.software.territoriodeninos.entity.Ticket.builder()
+                .uuidCodigo(ticketUuid).detalleVenta(dv).build();
+
+        when(ticketRepository.findByUuidCodigo(ticketUuid)).thenReturn(java.util.Optional.of(ticketAjeno));
+        assertThrows(
+                org.springframework.security.access.AccessDeniedException.class,
+                () -> qrCodeService.generarQrTicketPng(ticketUuid)
+        );
+
+        ventaSinTurno.setTurnoCaja(com.software.territoriodeninos.entity.TurnoCaja.builder().id(10L).usuarioId(5L).build());
+        byte[] png = qrCodeService.generarQrTicketPng(ticketUuid);
+        assertNotNull(png);
+        assertTrue(png.length > 0);
+    }
 }

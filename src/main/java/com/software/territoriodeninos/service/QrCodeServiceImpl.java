@@ -7,11 +7,19 @@ import com.google.zxing.client.j2se.MatrixToImageWriter;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+import com.software.territoriodeninos.entity.Ticket;
+import com.software.territoriodeninos.entity.TurnoCaja;
+import com.software.territoriodeninos.entity.Usuario;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
 import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.TicketRepository;
+import com.software.territoriodeninos.security.AuthenticatedUserProvider;
+import com.software.territoriodeninos.util.NombreRol;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +41,9 @@ public class QrCodeServiceImpl implements QrCodeService {
     public static final String IMAGE_FORMAT = "PNG";
 
     private final TicketRepository ticketRepository;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private AuthenticatedUserProvider authenticatedUserProvider;
 
     @Override
     public byte[] generarQrPng(String contenido) {
@@ -88,6 +99,20 @@ public class QrCodeServiceImpl implements QrCodeService {
     private void validarExistenciaTicket(UUID uuid) {
         if (uuid == null) {
             throw new ReglaNegocioException("El UUID del ticket es obligatorio");
+        }
+        if (authenticatedUserProvider != null) {
+            Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(null);
+            Ticket ticket = ticketRepository.findByUuidCodigo(uuid)
+                    .orElseThrow(() -> new RecursoNoEncontradoException("Ticket no encontrado con UUID: " + uuid));
+            if (authenticatedUserProvider.tieneRol(usuario, NombreRol.TAQUILLERO)) {
+                TurnoCaja turno = ticket.getDetalleVenta() != null && ticket.getDetalleVenta().getVenta() != null
+                        ? ticket.getDetalleVenta().getVenta().getTurnoCaja()
+                        : null;
+                if (turno == null || !usuario.getId().equals(turno.getUsuarioId())) {
+                    throw new AccessDeniedException("No tiene permisos para generar el QR de una venta de otro cajero o canal.");
+                }
+            }
+            return;
         }
         if (!ticketRepository.existsByUuidCodigo(uuid)) {
             throw new RecursoNoEncontradoException("Ticket no encontrado con UUID: " + uuid);

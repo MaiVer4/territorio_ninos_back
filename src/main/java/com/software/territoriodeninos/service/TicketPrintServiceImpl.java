@@ -94,9 +94,8 @@ public class TicketPrintServiceImpl implements TicketPrintService {
         }
 
         // 3. Si el usuario en sesión es cajero (TAQUILLERO), verificar pertenencia a su propio turno activo
-        Usuario usuarioAutenticado = resolverUsuarioAutenticado(SecurityContextHolder.getContext().getAuthentication());
-        if (usuarioAutenticado != null && usuarioAutenticado.getRol() != null &&
-                NombreRol.TAQUILLERO.equals(usuarioAutenticado.getRol().getNombre())) {
+        Usuario usuarioAutenticado = authenticatedUserProvider.requerirUsuarioActivo(null);
+        if (authenticatedUserProvider.tieneRol(usuarioAutenticado, NombreRol.TAQUILLERO)) {
             TurnoCaja turnoCajero = turnoCajaRepository
                     .findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(usuarioAutenticado.getId(), EstadoTurnoCaja.ABIERTO)
                     .orElse(null);
@@ -160,13 +159,10 @@ public class TicketPrintServiceImpl implements TicketPrintService {
             throw new ConflictoException("La boleta no pertenece a un turno de caja actualmente activo (ABIERTO).");
         }
 
-        Usuario usuarioAutenticado = resolverUsuarioAutenticado(auth);
-        if (usuarioAutenticado == null) {
-            throw new ReglaNegocioException("No se encontró el usuario en sesión para registrar la auditoría de reimpresión.");
-        }
+        Usuario usuarioAutenticado = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         // Si el usuario es cajero (TAQUILLERO), verificar que la venta corresponda a su propio turno activo
-        if (usuarioAutenticado.getRol() != null && NombreRol.TAQUILLERO.equals(usuarioAutenticado.getRol().getNombre())) {
+        if (authenticatedUserProvider.tieneRol(usuarioAutenticado, NombreRol.TAQUILLERO)) {
             TurnoCaja turnoCajero = turnoCajaRepository
                     .findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(usuarioAutenticado.getId(), EstadoTurnoCaja.ABIERTO)
                     .orElse(null);
@@ -218,19 +214,6 @@ public class TicketPrintServiceImpl implements TicketPrintService {
                 uuid, usuarioAutenticado.getCorreo(), request.motivo().trim());
 
         return ticketPrintFormatter.formatear(printData, config);
-    }
-
-    private Usuario resolverUsuarioAutenticado(Authentication auth) {
-        if (authenticatedUserProvider != null) {
-            return authenticatedUserProvider.resolverUsuario(auth).orElse(null);
-        }
-        if (auth == null) {
-            auth = SecurityContextHolder.getContext().getAuthentication();
-        }
-        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
-            return usuarioRepository.findByCorreo(auth.getName()).orElse(null);
-        }
-        return null;
     }
 
     private TarifaResolucionService resolverTarifa() {

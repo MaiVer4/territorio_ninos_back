@@ -223,4 +223,42 @@ class TicketServiceTest {
     void obtenerTicketPorUuid_uuidNulo_lanzaReglaNegocioException() {
         assertThrows(ReglaNegocioException.class, () -> ticketService.obtenerTicketPorUuid(null));
     }
+
+    @Test
+    @DisplayName("obtenerTicketPorUuid - Operario sin estación activa o de otra atracción recibe AccessDeniedException; misma atracción permite")
+    void obtenerTicketPorUuid_operarioScopingAtraccion() {
+        com.software.territoriodeninos.security.AuthenticatedUserProvider authProvider =
+                mock(com.software.territoriodeninos.security.AuthenticatedUserProvider.class);
+        com.software.territoriodeninos.repository.AsignacionOperarioRepository asignacionRepo =
+                mock(com.software.territoriodeninos.repository.AsignacionOperarioRepository.class);
+        ticketService.setAuthenticatedUserProvider(authProvider);
+        ticketService.setAsignacionOperarioRepository(asignacionRepo);
+
+        Usuario operario = Usuario.builder().id(7L).nombre("Op Uno").correo("op@test.com").build();
+        when(authProvider.requerirUsuarioActivo(null)).thenReturn(operario);
+        when(authProvider.tieneRol(operario, com.software.territoriodeninos.util.NombreRol.OPERARIO)).thenReturn(true);
+
+        when(asignacionRepo.findByUsuarioIdAndEstado(7L, com.software.territoriodeninos.util.EstadoAsignacion.ACTIVA))
+                .thenReturn(Optional.empty());
+        assertThrows(
+                org.springframework.security.access.AccessDeniedException.class,
+                () -> ticketService.obtenerTicketPorUuid(uuid)
+        );
+
+        Atraccion otraAtraccion = Atraccion.builder().id(99L).nombre("Otra").build();
+        AsignacionOperario asignacionOtra = AsignacionOperario.builder().id(1L).usuario(operario).atraccion(otraAtraccion).build();
+        when(asignacionRepo.findByUsuarioIdAndEstado(7L, com.software.territoriodeninos.util.EstadoAsignacion.ACTIVA))
+                .thenReturn(Optional.of(asignacionOtra));
+        when(ticketRepository.findByUuidCodigo(uuid)).thenReturn(Optional.of(ticket));
+        assertThrows(
+                org.springframework.security.access.AccessDeniedException.class,
+                () -> ticketService.obtenerTicketPorUuid(uuid)
+        );
+
+        AsignacionOperario asignacionCorrecta = AsignacionOperario.builder().id(2L).usuario(operario).atraccion(atraccion).build();
+        when(asignacionRepo.findByUsuarioIdAndEstado(7L, com.software.territoriodeninos.util.EstadoAsignacion.ACTIVA))
+                .thenReturn(Optional.of(asignacionCorrecta));
+        TicketConsultaDTO dto = ticketService.obtenerTicketPorUuid(uuid);
+        assertEquals(uuid, dto.uuidCodigo());
+    }
 }

@@ -67,6 +67,12 @@ class VentaRollbackIntegrationTest {
     @Autowired
     private ConfiguracionParqueRepository configuracionParqueRepository;
 
+    @Autowired
+    private UsuarioRepository usuarioRepository;
+
+    @Autowired
+    private RolRepository rolRepository;
+
     private MockMvc mockMvc;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -78,6 +84,17 @@ class VentaRollbackIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        Rol rolTaq = rolRepository.findByNombre(NombreRol.TAQUILLERO)
+                .orElseGet(() -> rolRepository.save(Rol.builder().nombre(NombreRol.TAQUILLERO).descripcion("Taquillero").build()));
+        Usuario cajero = usuarioRepository.findByCorreo("cajero@territoriodeninos.com")
+                .orElseGet(() -> usuarioRepository.save(Usuario.builder()
+                        .nombre("Cajero Rollback")
+                        .correo("cajero@territoriodeninos.com")
+                        .password("encoded-password")
+                        .estado(EstadoUsuario.ACTIVO)
+                        .rol(rolTaq)
+                        .build()));
+
         UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                 "cajero@territoriodeninos.com",
                 "password",
@@ -109,7 +126,7 @@ class VentaRollbackIntegrationTest {
 
         // 2. Turno de Caja Abierto
         turnoCaja = TurnoCaja.builder()
-                .usuarioId(1L)
+                .usuarioId(cajero.getId())
                 .montoBase(new BigDecimal("100000.00"))
                 .ventasEfectivoSistema(new BigDecimal("20000.00"))
                 .fechaApertura(LocalDateTime.now())

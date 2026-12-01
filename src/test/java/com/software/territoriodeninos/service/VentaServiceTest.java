@@ -7,6 +7,7 @@ import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.*;
 import com.software.territoriodeninos.util.EstadoAtraccion;
 import com.software.territoriodeninos.util.EstadoTurnoCaja;
+import com.software.territoriodeninos.util.EstadoUsuario;
 import com.software.territoriodeninos.util.EstadoVenta;
 import com.software.territoriodeninos.util.MetodoPago;
 import com.software.territoriodeninos.util.TipoTarifa;
@@ -117,6 +118,19 @@ class VentaServiceTest {
                 .build();
 
         lenient().when(turnoCajaRepository.acumularEfectivoSiAbierto(anyLong(), any(BigDecimal.class))).thenReturn(1);
+
+        Rol rolAdmin = Rol.builder().id(1L).nombre(com.software.territoriodeninos.util.NombreRol.ADMINISTRADOR).build();
+        Usuario adminDefault = Usuario.builder()
+                .id(1L)
+                .nombre("Admin Test")
+                .correo("admin@test.com")
+                .rol(rolAdmin)
+                .estado(EstadoUsuario.ACTIVO)
+                .build();
+        lenient().when(authentication.isAuthenticated()).thenReturn(true);
+        lenient().when(authentication.getPrincipal()).thenReturn("admin@test.com");
+        lenient().when(authentication.getName()).thenReturn("admin@test.com");
+        lenient().when(usuarioRepository.findByCorreo("admin@test.com")).thenReturn(Optional.of(adminDefault));
     }
 
     @Test
@@ -183,8 +197,7 @@ class VentaServiceTest {
         assertEquals(10L, response.tickets().get(0).menorId());
         assertEquals("Lucas Castro", response.tickets().get(0).menorNombre());
 
-        // Verificar que el balance del turno de caja se actualizó: 50000 + 30000 = 80000
-        assertEquals(new BigDecimal("80000.00"), turnoCajaMock.getVentasEfectivoSistema());
+        // La actualización atómica de ventasEfectivoSistema ocurre vía SQL UPDATE (sin mutar la entidad gestionada)
         verify(turnoCajaRepository).acumularEfectivoSiAbierto(5L, new BigDecimal("30000.00"));
         verify(turnoCajaRepository, never()).save(any(TurnoCaja.class));
         verify(ventaRepository).save(any(Venta.class));
@@ -549,7 +562,7 @@ class VentaServiceTest {
         when(ventaRepository.findById(123L)).thenReturn(Optional.of(ventaOnline));
         when(ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(123L)).thenReturn(List.of());
 
-        VentaResponseDTO dto = ventaService.obtenerVentaPorId(123L);
+        VentaResponseDTO dto = ventaService.obtenerVentaPorId(123L, authentication);
 
         assertNotNull(dto);
         assertEquals(123L, dto.id());
@@ -664,5 +677,17 @@ class VentaServiceTest {
         when(menorRepository.findById(10L)).thenReturn(Optional.of(menorMock));
 
         assertThrows(ReglaNegocioException.class, () -> ventaService.procesarVenta(reqEdad, authentication));
+    }
+
+    @Test
+    @DisplayName("Seguridad fail-closed: rechaza obtenerVentaPorId si no hay usuario activo en BD")
+    void testObtenerVentaPorId_SinUsuarioEnBd_LanzaAccessDenied() {
+        Authentication authFantasma = mock(Authentication.class);
+        when(authFantasma.isAuthenticated()).thenReturn(true);
+        when(authFantasma.getPrincipal()).thenReturn("fantasma@test.com");
+        when(authFantasma.getName()).thenReturn("fantasma@test.com");
+        when(usuarioRepository.findByCorreo("fantasma@test.com")).thenReturn(Optional.empty());
+
+        assertThrows(AccessDeniedException.class, () -> ventaService.obtenerVentaPorId(1L, authFantasma));
     }
 }

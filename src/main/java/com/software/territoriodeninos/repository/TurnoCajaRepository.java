@@ -22,8 +22,12 @@ public interface TurnoCajaRepository extends JpaRepository<TurnoCaja, Long> {
     @Query("SELECT t FROM TurnoCaja t WHERE t.id = :id")
     Optional<TurnoCaja> findByIdForUpdate(@Param("id") Long id);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("UPDATE TurnoCaja t SET t.ventasEfectivoSistema = COALESCE(t.ventasEfectivoSistema, 0) + :monto WHERE t.id = :turnoId AND t.estado = com.software.territoriodeninos.util.EstadoTurnoCaja.ABIERTO")
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT t FROM TurnoCaja t WHERE t.usuarioId = :usuarioId AND t.estado = com.software.territoriodeninos.util.EstadoTurnoCaja.ABIERTO ORDER BY t.fechaApertura DESC")
+    List<TurnoCaja> findTurnosAbiertosPorUsuarioForUpdate(@Param("usuarioId") Long usuarioId);
+
+    @Modifying(clearAutomatically = false, flushAutomatically = true)
+    @Query("UPDATE TurnoCaja t SET t.ventasEfectivoSistema = COALESCE(t.ventasEfectivoSistema, 0) + :monto, t.version = COALESCE(t.version, 0) + 1 WHERE t.id = :turnoId AND t.estado = com.software.territoriodeninos.util.EstadoTurnoCaja.ABIERTO")
     int acumularEfectivoSiAbierto(@Param("turnoId") Long turnoId, @Param("monto") BigDecimal monto);
 
     List<TurnoCaja> findByFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(

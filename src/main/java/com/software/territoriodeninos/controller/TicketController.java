@@ -50,7 +50,7 @@ public class TicketController implements TicketApi {
 
     @Override
     @GetMapping(value = "/{uuid}/qr", produces = MediaType.IMAGE_PNG_VALUE)
-    @PreAuthorize("hasAnyRole('TAQUILLERO', 'OPERARIO', 'COORDINADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAnyRole('TAQUILLERO', 'ADMINISTRADOR')")
     public ResponseEntity<byte[]> obtenerQrTicket(@PathVariable UUID uuid) {
         byte[] qrPng = qrCodeService.generarQrTicketPng(uuid);
         return ResponseEntity.ok()
@@ -62,7 +62,7 @@ public class TicketController implements TicketApi {
 
     @Override
     @GetMapping(value = "/{uuid}/print-payload", produces = "text/plain;charset=UTF-8")
-    @PreAuthorize("hasAnyRole('TAQUILLERO', 'OPERARIO', 'COORDINADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAnyRole('TAQUILLERO', 'ADMINISTRADOR')")
     public ResponseEntity<String> obtenerPrintPayload(@PathVariable UUID uuid) {
         String payload = ticketPrintService.generarPayloadImpresion(uuid);
         return ResponseEntity.ok()

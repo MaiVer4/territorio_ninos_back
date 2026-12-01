@@ -4,12 +4,19 @@ import com.software.territoriodeninos.dto.TicketConsultaDTO;
 import com.software.territoriodeninos.entity.*;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
 import com.software.territoriodeninos.exception.ReglaNegocioException;
+import com.software.territoriodeninos.repository.AsignacionOperarioRepository;
 import com.software.territoriodeninos.repository.TarifaTiempoRepository;
 import com.software.territoriodeninos.repository.TicketRepository;
+import com.software.territoriodeninos.security.AuthenticatedUserProvider;
+import com.software.territoriodeninos.util.EstadoAsignacion;
+import com.software.territoriodeninos.util.NombreRol;
 import com.software.territoriodeninos.util.TipoTarifa;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,8 +35,14 @@ public class TicketServiceImpl implements TicketService {
     private final TicketRepository ticketRepository;
     private final TarifaTiempoRepository tarifaTiempoRepository;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Setter(onMethod_ = {@Autowired(required = false)})
     private TarifaResolucionService tarifaResolucionService;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private AuthenticatedUserProvider authenticatedUserProvider;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private AsignacionOperarioRepository asignacionOperarioRepository;
 
     private TarifaResolucionService resolverTarifa() {
         return tarifaResolucionService != null ? tarifaResolucionService : new TarifaResolucionService();
@@ -64,6 +77,18 @@ public class TicketServiceImpl implements TicketService {
             return Collections.emptyList();
         }
 
+        Long atraccionRestringidaId = resolverAtraccionRestringidaSiOperario();
+        if (atraccionRestringidaId != null) {
+            tickets = tickets.stream()
+                    .filter(t -> t.getDetalleVenta() != null
+                            && t.getDetalleVenta().getAtraccion() != null
+                            && atraccionRestringidaId.equals(t.getDetalleVenta().getAtraccion().getId()))
+                    .toList();
+            if (tickets.isEmpty()) {
+                return Collections.emptyList();
+            }
+        }
+
         return mapearTicketsAConsultaDTO(tickets);
     }
 
@@ -74,10 +99,41 @@ public class TicketServiceImpl implements TicketService {
             throw new ReglaNegocioException("El UUID del ticket es obligatorio");
         }
 
+        Long atraccionRestringidaId = resolverAtraccionRestringidaSiOperario();
         Ticket ticket = ticketRepository.findByUuidCodigo(uuid)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Ticket no encontrado con UUID: " + uuid));
 
+        if (atraccionRestringidaId != null) {
+            Long atrTicket = (ticket.getDetalleVenta() != null && ticket.getDetalleVenta().getAtraccion() != null)
+                    ? ticket.getDetalleVenta().getAtraccion().getId()
+                    : null;
+            if (!atraccionRestringidaId.equals(atrTicket)) {
+                throw new AccessDeniedException("No tiene permisos para consultar boletas de otra atracción.");
+            }
+        }
+
         return mapearTicketsAConsultaDTO(List.of(ticket)).get(0);
+    }
+
+    private Long resolverAtraccionRestringidaSiOperario() {
+        if (authenticatedUserProvider == null) {
+            return null;
+        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(null);
+        if (authenticatedUserProvider.tieneRol(usuario, NombreRol.OPERARIO)) {
+            if (asignacionOperarioRepository == null) {
+                throw new AccessDeniedException("No es posible verificar la estación asignada al operario.");
+            }
+            AsignacionOperario asignacion = asignacionOperarioRepository
+                    .findByUsuarioIdAndEstado(usuario.getId(), EstadoAsignacion.ACTIVA)
+                    .orElseThrow(() -> new AccessDeniedException(
+                            "El operario no tiene una estación activa asignada para consultar boletas."));
+            if (asignacion.getAtraccion() == null || asignacion.getAtraccion().getId() == null) {
+                throw new AccessDeniedException("Estación asignada inválida para consultar boletas.");
+            }
+            return asignacion.getAtraccion().getId();
+        }
+        return null;
     }
 
     private List<TicketConsultaDTO> mapearTicketsAConsultaDTO(List<Ticket> tickets) {

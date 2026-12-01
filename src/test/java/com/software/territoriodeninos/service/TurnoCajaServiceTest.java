@@ -215,8 +215,8 @@ class TurnoCajaServiceTest {
                 .observaciones("Apertura mañana")
                 .build();
 
-        when(turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(10L, EstadoTurnoCaja.ABIERTO))
-                .thenReturn(Optional.of(turnoActivo));
+        when(turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(10L))
+                .thenReturn(List.of(turnoActivo));
         when(turnoCajaRepository.save(any(TurnoCaja.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         TurnoCajaResponseDTO response = turnoCajaService.cerrarTurno(dto, authentication);
@@ -256,8 +256,8 @@ class TurnoCajaServiceTest {
                 .observaciones("Apertura mañana")
                 .build();
 
-        when(turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(10L, EstadoTurnoCaja.ABIERTO))
-                .thenReturn(Optional.of(turnoActivo));
+        when(turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(10L))
+                .thenReturn(List.of(turnoActivo));
         when(turnoCajaRepository.save(any(TurnoCaja.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         TurnoCajaResponseDTO response = turnoCajaService.cerrarTurno(dto, authentication);
@@ -288,8 +288,8 @@ class TurnoCajaServiceTest {
                 .estado(EstadoTurnoCaja.ABIERTO)
                 .build();
 
-        when(turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(10L, EstadoTurnoCaja.ABIERTO))
-                .thenReturn(Optional.of(turnoActivo));
+        when(turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(10L))
+                .thenReturn(List.of(turnoActivo));
         when(turnoCajaRepository.save(any(TurnoCaja.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         TurnoCajaResponseDTO response = turnoCajaService.cerrarTurno(dto, authentication);
@@ -321,8 +321,8 @@ class TurnoCajaServiceTest {
                 .estado(EstadoTurnoCaja.ABIERTO)
                 .build();
 
-        when(turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(10L, EstadoTurnoCaja.ABIERTO))
-                .thenReturn(Optional.of(turnoActivo));
+        when(turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(10L))
+                .thenReturn(List.of(turnoActivo));
 
         ReglaNegocioException ex = assertThrows(ReglaNegocioException.class,
                 () -> turnoCajaService.cerrarTurno(dtoSinObs, authentication));
@@ -342,8 +342,8 @@ class TurnoCajaServiceTest {
         when(authentication.getName()).thenReturn("pedro@test.com");
 
         when(usuarioRepository.findByCorreo("pedro@test.com")).thenReturn(Optional.of(taquillero));
-        when(turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(10L, EstadoTurnoCaja.ABIERTO))
-                .thenReturn(Optional.empty());
+        when(turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(10L))
+                .thenReturn(List.of());
 
         assertThrows(RecursoNoEncontradoException.class, () -> turnoCajaService.cerrarTurno(dto, authentication));
         verify(turnoCajaRepository, never()).save(any(TurnoCaja.class));
@@ -382,10 +382,15 @@ class TurnoCajaServiceTest {
                 .estado(EstadoTurnoCaja.ABIERTO)
                 .build();
 
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("ana@test.com");
+        when(authentication.getName()).thenReturn("ana@test.com");
+        when(usuarioRepository.findByCorreo("ana@test.com")).thenReturn(Optional.of(administrador));
+
         when(turnoCajaRepository.findAllByOrderByFechaAperturaDesc()).thenReturn(List.of(t2, t1));
         when(usuarioRepository.findAllById(any())).thenReturn(List.of(taquillero)); // Solo taquillero (id 10) existe
 
-        List<TurnoCajaResponseDTO> resultado = turnoCajaService.obtenerHistorialTurnos(null);
+        List<TurnoCajaResponseDTO> resultado = turnoCajaService.obtenerHistorialTurnos(null, authentication);
 
         assertEquals(2, resultado.size());
         assertEquals("Cajero #99", resultado.get(0).cajeroNombre());
@@ -409,11 +414,16 @@ class TurnoCajaServiceTest {
                 .estado(EstadoTurnoCaja.ABIERTO)
                 .build();
 
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("ana@test.com");
+        when(authentication.getName()).thenReturn("ana@test.com");
+        when(usuarioRepository.findByCorreo("ana@test.com")).thenReturn(Optional.of(administrador));
+
         when(turnoCajaRepository.findByFechaAperturaGreaterThanEqualAndFechaAperturaLessThanOrderByFechaAperturaDesc(any(), any()))
                 .thenReturn(List.of(t1));
         when(usuarioRepository.findAllById(any())).thenReturn(List.of(taquillero));
 
-        List<TurnoCajaResponseDTO> resultado = turnoCajaService.obtenerHistorialTurnos(fechaStr);
+        List<TurnoCajaResponseDTO> resultado = turnoCajaService.obtenerHistorialTurnos(fechaStr, authentication);
 
         assertEquals(1, resultado.size());
         assertEquals("Cajero Pedro", resultado.get(0).nombreCajero());
@@ -426,8 +436,19 @@ class TurnoCajaServiceTest {
     @Test
     @DisplayName("obtenerHistorialTurnos() - Fecha malformada lanza ReglaNegocioException")
     void testObtenerHistorialTurnos_FechaInvalida_LanzaReglaNegocioException() {
-        assertThrows(ReglaNegocioException.class, () -> turnoCajaService.obtenerHistorialTurnos("22-10-2026"));
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getPrincipal()).thenReturn("ana@test.com");
+        when(authentication.getName()).thenReturn("ana@test.com");
+        when(usuarioRepository.findByCorreo("ana@test.com")).thenReturn(Optional.of(administrador));
+
+        assertThrows(ReglaNegocioException.class, () -> turnoCajaService.obtenerHistorialTurnos("22-10-2026", authentication));
         verifyNoInteractions(turnoCajaRepository);
+    }
+
+    @Test
+    @DisplayName("obtenerHistorialTurnos() - Rechaza sesión ausente o usuario inexistente (fail-closed)")
+    void testObtenerHistorialTurnos_SinAutenticacion_LanzaAccessDenied() {
+        assertThrows(AccessDeniedException.class, () -> turnoCajaService.obtenerHistorialTurnos(null, null));
     }
 
     // --- PRUEBAS DE REGISTRO DE ARQUEO INTERMEDIO (V-08) ---
@@ -553,9 +574,8 @@ class TurnoCajaServiceTest {
                 .fechaApertura(LocalDateTime.now().minusHours(4))
                 .build();
 
-        when(turnoCajaRepository.findFirstByUsuarioIdAndEstadoOrderByFechaAperturaDesc(10L, EstadoTurnoCaja.ABIERTO))
-                .thenReturn(Optional.of(turnoAbierto));
-        when(turnoCajaRepository.findByIdForUpdate(100L)).thenReturn(Optional.of(turnoAbierto));
+        when(turnoCajaRepository.findTurnosAbiertosPorUsuarioForUpdate(10L))
+                .thenReturn(List.of(turnoAbierto));
         when(turnoCajaRepository.save(any(TurnoCaja.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CierreCajaDTO dto = new CierreCajaDTO(new BigDecimal("150000.005"), "Redondeo decimal");

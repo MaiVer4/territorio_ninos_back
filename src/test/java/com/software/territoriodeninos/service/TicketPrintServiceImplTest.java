@@ -24,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -134,31 +135,40 @@ class TicketPrintServiceImplTest {
     @Test
     @DisplayName("generarPayloadImpresion - Resuelve correctamente datos de ticket y configuración (HU-21.01)")
     void generarPayloadImpresion_exito() {
-        TarifaTiempo tarifaTiempo = TarifaTiempo.builder()
-                .id(101L)
-                .duracionMinutos(30)
-                .precio(new BigDecimal("30000.00"))
-                .build();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "admin@test.com", "pass", java.util.List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR"))));
+        try {
+            Usuario admin = Usuario.builder().id(1L).correo("admin@test.com")
+                    .rol(Rol.builder().nombre(NombreRol.ADMINISTRADOR).build()).build();
+            TarifaTiempo tarifaTiempo = TarifaTiempo.builder()
+                    .id(101L)
+                    .duracionMinutos(30)
+                    .precio(new BigDecimal("30000.00"))
+                    .build();
 
-        when(ticketRepository.findByUuidCodigo(ticketUuid)).thenReturn(Optional.of(ticket));
-        when(tarifaTiempoRepository.findById(101L)).thenReturn(Optional.of(tarifaTiempo));
-        when(configuracionParqueService.obtenerConfiguracion()).thenReturn(configuracionParqueDTO);
-        when(ticketPrintFormatter.formatear(any(TicketPrintDataDTO.class), eq(configuracionParqueDTO)))
-                .thenReturn("ESC/POS MOCK PAYLOAD");
+            when(usuarioRepository.findByCorreo("admin@test.com")).thenReturn(Optional.of(admin));
+            when(ticketRepository.findByUuidCodigo(ticketUuid)).thenReturn(Optional.of(ticket));
+            when(tarifaTiempoRepository.findById(101L)).thenReturn(Optional.of(tarifaTiempo));
+            when(configuracionParqueService.obtenerConfiguracion()).thenReturn(configuracionParqueDTO);
+            when(ticketPrintFormatter.formatear(any(TicketPrintDataDTO.class), eq(configuracionParqueDTO)))
+                    .thenReturn("ESC/POS MOCK PAYLOAD");
 
-        String resultado = ticketPrintService.generarPayloadImpresion(ticketUuid);
+            String resultado = ticketPrintService.generarPayloadImpresion(ticketUuid);
 
-        assertThat(resultado).isEqualTo("ESC/POS MOCK PAYLOAD");
+            assertThat(resultado).isEqualTo("ESC/POS MOCK PAYLOAD");
 
-        ArgumentCaptor<TicketPrintDataDTO> captor = ArgumentCaptor.forClass(TicketPrintDataDTO.class);
-        verify(ticketPrintFormatter).formatear(captor.capture(), eq(configuracionParqueDTO));
+            ArgumentCaptor<TicketPrintDataDTO> captor = ArgumentCaptor.forClass(TicketPrintDataDTO.class);
+            verify(ticketPrintFormatter).formatear(captor.capture(), eq(configuracionParqueDTO));
 
-        TicketPrintDataDTO data = captor.getValue();
-        assertThat(data.uuidTicket()).isEqualTo(ticketUuid);
-        assertThat(data.nombreAtraccion()).isEqualTo("PISCINA DE PELOTAS");
-        assertThat(data.nombreMenor()).isEqualTo("Sofia Restrepo");
-        assertThat(data.tiempoOModalidad()).isEqualTo("30 min");
-        assertThat(data.precioUnitario()).isEqualByComparingTo("30000.00");
+            TicketPrintDataDTO data = captor.getValue();
+            assertThat(data.uuidTicket()).isEqualTo(ticketUuid);
+            assertThat(data.nombreAtraccion()).isEqualTo("PISCINA DE PELOTAS");
+            assertThat(data.nombreMenor()).isEqualTo("Sofia Restrepo");
+            assertThat(data.tiempoOModalidad()).isEqualTo("30 min");
+            assertThat(data.precioUnitario()).isEqualByComparingTo("30000.00");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
@@ -218,24 +228,33 @@ class TicketPrintServiceImplTest {
     @Test
     @DisplayName("generarPayloadImpresion - Resuelve modalidad para tarifa de tipo EVENTO")
     void generarPayloadImpresion_tarifaEvento_resuelveIntentos() {
-        detalleVenta.setTipoTarifa(TipoTarifa.EVENTO);
-        detalleVenta.setTarifaEventoId(202L);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "admin@test.com", "pass", java.util.List.of(new SimpleGrantedAuthority("ROLE_ADMINISTRADOR"))));
+        try {
+            Usuario admin = Usuario.builder().id(1L).correo("admin@test.com")
+                    .rol(Rol.builder().nombre(NombreRol.ADMINISTRADOR).build()).build();
+            detalleVenta.setTipoTarifa(TipoTarifa.EVENTO);
+            detalleVenta.setTarifaEventoId(202L);
 
-        TarifaEvento tarifaEvento = TarifaEvento.builder()
-                .id(202L)
-                .intentos(5)
-                .build();
+            TarifaEvento tarifaEvento = TarifaEvento.builder()
+                    .id(202L)
+                    .intentos(5)
+                    .build();
 
-        when(ticketRepository.findByUuidCodigo(ticketUuid)).thenReturn(Optional.of(ticket));
-        when(tarifaEventoRepository.findById(202L)).thenReturn(Optional.of(tarifaEvento));
-        when(configuracionParqueService.obtenerConfiguracion()).thenReturn(configuracionParqueDTO);
-        when(ticketPrintFormatter.formatear(any(), any())).thenReturn("MOCK");
+            when(usuarioRepository.findByCorreo("admin@test.com")).thenReturn(Optional.of(admin));
+            when(ticketRepository.findByUuidCodigo(ticketUuid)).thenReturn(Optional.of(ticket));
+            when(tarifaEventoRepository.findById(202L)).thenReturn(Optional.of(tarifaEvento));
+            when(configuracionParqueService.obtenerConfiguracion()).thenReturn(configuracionParqueDTO);
+            when(ticketPrintFormatter.formatear(any(), any())).thenReturn("MOCK");
 
-        ticketPrintService.generarPayloadImpresion(ticketUuid);
+            ticketPrintService.generarPayloadImpresion(ticketUuid);
 
-        ArgumentCaptor<TicketPrintDataDTO> captor = ArgumentCaptor.forClass(TicketPrintDataDTO.class);
-        verify(ticketPrintFormatter).formatear(captor.capture(), any());
-        assertThat(captor.getValue().tiempoOModalidad()).isEqualTo("5 intentos");
+            ArgumentCaptor<TicketPrintDataDTO> captor = ArgumentCaptor.forClass(TicketPrintDataDTO.class);
+            verify(ticketPrintFormatter).formatear(captor.capture(), any());
+            assertThat(captor.getValue().tiempoOModalidad()).isEqualTo("5 intentos");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
