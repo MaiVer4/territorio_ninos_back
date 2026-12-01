@@ -30,7 +30,8 @@ public class Usuario {
     
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private EstadoUsuario estado;
+    @Builder.Default
+    private EstadoUsuario estado = EstadoUsuario.ACTIVO;
     
     @Column(name = "fecha_creacion", nullable = false, updatable = false)
     private LocalDateTime fechaCreacion;

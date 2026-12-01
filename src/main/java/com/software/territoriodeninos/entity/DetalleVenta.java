@@ -36,6 +36,12 @@ public class DetalleVenta {
     @JoinColumn(name = "menor_id", updatable = false)
     private Menor menor;
 
+    @Column(name = "menor_nombre_snapshot", length = 150, updatable = false)
+    private String menorNombreSnapshot;
+
+    @Column(name = "menor_edad_snapshot", updatable = false)
+    private Integer menorEdadSnapshot;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "tipo_tarifa", nullable = false, length = 30, updatable = false)
     private TipoTarifa tipoTarifa;

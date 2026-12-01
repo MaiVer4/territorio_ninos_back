@@ -6,6 +6,8 @@ import com.software.territoriodeninos.util.ModalidadPagoAlquiler;
 import jakarta.persistence.*;
 import lombok.*;
 
+import org.hibernate.annotations.BatchSize;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -35,6 +37,9 @@ public class ReservaAlquiler {
 
     @Column(name = "idempotency_key", length = 100, unique = true)
     private String idempotencyKey;
+
+    @Column(name = "idempotency_fingerprint", length = 64)
+    private String idempotencyFingerprint;
 
     @Column(name = "nombre_cliente", nullable = false, length = 150)
     private String nombreCliente;
@@ -116,6 +121,7 @@ public class ReservaAlquiler {
     @Column(name = "fecha_actualizacion")
     private LocalDateTime fechaActualizacion;
 
+    @BatchSize(size = 50)
     @OneToMany(mappedBy = "reserva", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     @Builder.Default
     private List<ReservaAlquilerItem> items = new ArrayList<>();

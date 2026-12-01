@@ -48,6 +48,9 @@ public class Venta {
     @Column(name = "idempotency_key", length = 100, unique = true, updatable = false)
     private String idempotencyKey;
 
+    @Column(name = "idempotency_fingerprint", length = 64, updatable = false)
+    private String idempotencyFingerprint;
+
     @Column(name = "monto_total", nullable = false, precision = 12, scale = 2, updatable = false)
     private BigDecimal montoTotal;
 
@@ -62,7 +65,7 @@ public class Venta {
     @Builder.Default
     private BigDecimal impuestos = BigDecimal.ZERO;
 
-    @Column(name = "monto_recibido", precision = 12, scale = 2, updatable = false)
+    @Column(name = "monto_recibido", precision = 12, scale = 2)
     private BigDecimal montoRecibido;
 
     @Column(name = "cambio", precision = 12, scale = 2, updatable = false)
