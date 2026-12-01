@@ -13,8 +13,11 @@ import com.software.territoriodeninos.repository.RolRepository;
 import com.software.territoriodeninos.repository.UsuarioRepository;
 import com.software.territoriodeninos.util.EstadoUsuario;
 import com.software.territoriodeninos.util.NombreRol;
+import com.software.territoriodeninos.util.TransaccionUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -39,6 +42,9 @@ public class UsuarioServiceImpl implements UsuarioService {
     private final com.software.territoriodeninos.repository.PasswordResetTokenRepository tokenRepository;
     private final com.software.territoriodeninos.repository.TurnoCajaRepository turnoCajaRepository;
     private final com.software.territoriodeninos.security.TokenBlacklistService tokenBlacklistService;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private com.software.territoriodeninos.security.WebSocketSessionRegistry webSocketSessionRegistry;
 
     @Override
     public UsuarioResponseDTO registrar(UsuarioRegistroDTO registroDTO) {
@@ -159,6 +165,7 @@ public class UsuarioServiceImpl implements UsuarioService {
                     tokenBlacklistService.desbloquearUsuario(usuario.getCorreo());
                 } else {
                     tokenBlacklistService.bloquearUsuario(usuario.getCorreo());
+                    desconectarWs(usuario.getCorreo());
                 }
             }
         }
@@ -176,12 +183,15 @@ public class UsuarioServiceImpl implements UsuarioService {
             if (usuario.getRol() == null || usuario.getRol().getNombre() != nombreRolEnum) {
                 usuario.setRol(rol);
                 tokenBlacklistService.revocarTokensEmitidosAntesDeAhora(usuario.getCorreo());
+                desconectarWs(usuario.getCorreo());
             }
         }
 
         if (cambioCorreo) {
             tokenBlacklistService.revocarTokensEmitidosAntesDeAhora(correoAnterior);
             tokenBlacklistService.revocarTokensEmitidosAntesDeAhora(usuario.getCorreo());
+            desconectarWs(correoAnterior);
+            desconectarWs(usuario.getCorreo());
             if (usuario.getEstado() != EstadoUsuario.ACTIVO) {
                 tokenBlacklistService.desbloquearUsuario(correoAnterior);
                 tokenBlacklistService.bloquearUsuario(usuario.getCorreo());
@@ -217,7 +227,15 @@ public class UsuarioServiceImpl implements UsuarioService {
         verificarNoEsUltimoAdminNiPropio(usuario);
         usuario.inactivar();
         tokenBlacklistService.bloquearUsuario(usuario.getCorreo());
+        desconectarWs(usuario.getCorreo());
         return usuarioMapper.toResponseDTO(usuario);
+    }
+
+    private void desconectarWs(String correo) {
+        if (correo != null && webSocketSessionRegistry != null) {
+            final String correoFinal = correo;
+            TransaccionUtil.ejecutarDespuesDeCommit(() -> webSocketSessionRegistry.desconectarUsuario(correoFinal));
+        }
     }
 
     @Override

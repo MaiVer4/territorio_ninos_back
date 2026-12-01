@@ -33,9 +33,7 @@ public class TokenBlacklistService {
     private volatile Cache<String, Instant> revocadosCache;
     private volatile Map<String, Instant> revocados;
 
-    private final Cache<String, Boolean> usuariosBloqueadosCache = Caffeine.newBuilder()
-            .maximumSize(MAX_USUARIOS)
-            .build();
+    private volatile Cache<String, Boolean> usuariosBloqueadosCache;
 
     private volatile Cache<String, Instant> revocadoAntesDeCache;
     private volatile Map<String, Instant> revocadoAntesDePorUsuario;
@@ -62,6 +60,10 @@ public class TokenBlacklistService {
                 .expireAfterWrite(ttlHoras, TimeUnit.HOURS)
                 .build();
         this.revocados = this.revocadosCache.asMap();
+        this.usuariosBloqueadosCache = Caffeine.newBuilder()
+                .maximumSize(MAX_USUARIOS)
+                .expireAfterWrite(ttlHoras, TimeUnit.HOURS)
+                .build();
         this.revocadoAntesDeCache = Caffeine.newBuilder()
                 .maximumSize(MAX_USUARIOS)
                 .expireAfterWrite(ttlHoras, TimeUnit.HOURS)

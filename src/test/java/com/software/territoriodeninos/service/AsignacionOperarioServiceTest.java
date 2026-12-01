@@ -255,22 +255,50 @@ class AsignacionOperarioServiceTest {
     @Test
     @DisplayName("HU-10 Escenario 5: Consultar asignación activa por operario (App Móvil)")
     void obtenerActivaPorOperario_Exito() {
-        when(usuarioRepository.existsById(5L)).thenReturn(true);
-        when(asignacionRepository.findByUsuarioIdAndEstado(5L, EstadoAsignacion.ACTIVA)).thenReturn(Optional.of(asignacionActivaMock));
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "carlos@parque.com", "pass",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_OPERARIO"))
+        );
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+        try {
+            when(usuarioRepository.findByCorreo("carlos@parque.com")).thenReturn(Optional.of(operarioMock));
+            when(usuarioRepository.existsById(5L)).thenReturn(true);
+            when(asignacionRepository.findByUsuarioIdAndEstado(5L, EstadoAsignacion.ACTIVA)).thenReturn(Optional.of(asignacionActivaMock));
 
-        AsignacionResponseDTO response = asignacionService.obtenerActivaPorOperario(5L);
+            AsignacionResponseDTO response = asignacionService.obtenerActivaPorOperario(5L);
 
-        assertNotNull(response);
-        assertEquals("Carlos Operario", response.nombreOperario());
-        assertEquals(EstadoAsignacion.ACTIVA, response.estado());
+            assertNotNull(response);
+            assertEquals("Carlos Operario", response.nombreOperario());
+            assertEquals(EstadoAsignacion.ACTIVA, response.estado());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
     @DisplayName("HU-10: Operario sin asignación activa lanza 404")
     void obtenerActivaPorOperario_NoTieneAsignacion() {
-        when(usuarioRepository.existsById(5L)).thenReturn(true);
-        when(asignacionRepository.findByUsuarioIdAndEstado(5L, EstadoAsignacion.ACTIVA)).thenReturn(Optional.empty());
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "carlos@parque.com", "pass",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_OPERARIO"))
+        );
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+        try {
+            when(usuarioRepository.findByCorreo("carlos@parque.com")).thenReturn(Optional.of(operarioMock));
+            when(usuarioRepository.existsById(5L)).thenReturn(true);
+            when(asignacionRepository.findByUsuarioIdAndEstado(5L, EstadoAsignacion.ACTIVA)).thenReturn(Optional.empty());
 
-        assertThrows(RecursoNoEncontradoException.class, () -> asignacionService.obtenerActivaPorOperario(5L));
+            assertThrows(RecursoNoEncontradoException.class, () -> asignacionService.obtenerActivaPorOperario(5L));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    @DisplayName("Seguridad fail-closed: obtenerActivaPorOperario rechaza sesión ausente o usuario inexistente")
+    void obtenerActivaPorOperario_sinSesion_lanzaAccessDenied() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> asignacionService.obtenerActivaPorOperario(5L));
     }
 }

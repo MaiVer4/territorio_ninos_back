@@ -2,6 +2,7 @@ package com.software.territoriodeninos.security;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.software.territoriodeninos.exception.RateLimitExceededException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -9,6 +10,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Servicio para protección contra ataques de fuerza bruta (RNF7).
@@ -39,6 +41,24 @@ public class LoginAttemptService {
             .build();
 
     private final Map<String, AttemptRecord> attemptsCache = caffeineCache.asMap();
+
+    private final Cache<String, AtomicInteger> ipRateCache = Caffeine.newBuilder()
+            .maximumSize(MAX_CACHE_ENTRIES)
+            .expireAfterWrite(LOCKOUT_MINUTES, TimeUnit.MINUTES)
+            .build();
+
+    public void verificarLimiteIp(String clientIp, String scope, int maxSolicitudes) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return;
+        }
+        String cacheKey = (scope != null ? scope : "auth") + ":" + clientIp.trim().toLowerCase();
+        AtomicInteger counter = ipRateCache.get(cacheKey, k -> new AtomicInteger(0));
+        if (counter != null && counter.incrementAndGet() > maxSolicitudes) {
+            throw new RateLimitExceededException(
+                    "Demasiadas solicitudes de autenticación desde esta dirección IP. Intente nuevamente en " + LOCKOUT_MINUTES + " minutos."
+            );
+        }
+    }
 
     public void loginSucceeded(String key) {
         if (key == null || key.isBlank()) {

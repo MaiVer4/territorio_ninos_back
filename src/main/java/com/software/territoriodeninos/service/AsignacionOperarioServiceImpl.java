@@ -11,11 +11,16 @@ import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
 import com.software.territoriodeninos.repository.AtraccionRepository;
 import com.software.territoriodeninos.repository.AsignacionOperarioRepository;
 import com.software.territoriodeninos.repository.UsuarioRepository;
+import com.software.territoriodeninos.security.AuthenticatedUserProvider;
+import com.software.territoriodeninos.security.WebSocketSessionRegistry;
 import com.software.territoriodeninos.util.EstadoAsignacion;
 import com.software.territoriodeninos.util.EstadoAtraccion;
 import com.software.territoriodeninos.util.NombreRol;
-import lombok.RequiredArgsConstructor;
+import com.software.territoriodeninos.util.TransaccionUtil;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,12 +31,30 @@ import java.util.List;
 @Slf4j
 @Service
 @Transactional
-@RequiredArgsConstructor
 public class AsignacionOperarioServiceImpl implements AsignacionOperarioService {
 
     private final AsignacionOperarioRepository asignacionRepository;
     private final UsuarioRepository usuarioRepository;
     private final AtraccionRepository atraccionRepository;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private WebSocketSessionRegistry webSocketSessionRegistry;
+
+    @Autowired
+    public AsignacionOperarioServiceImpl(
+            AsignacionOperarioRepository asignacionRepository,
+            UsuarioRepository usuarioRepository,
+            AtraccionRepository atraccionRepository,
+            @Autowired(required = false) AuthenticatedUserProvider authenticatedUserProvider
+    ) {
+        this.asignacionRepository = asignacionRepository;
+        this.usuarioRepository = usuarioRepository;
+        this.atraccionRepository = atraccionRepository;
+        this.authenticatedUserProvider = authenticatedUserProvider != null
+                ? authenticatedUserProvider
+                : new AuthenticatedUserProvider(usuarioRepository);
+    }
 
     @Override
     public AsignacionResponseDTO asignar(AsignacionRequestDTO request) {
@@ -89,6 +112,7 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
                     asignacionActual.getAtraccion().getNombre(), nuevaAtraccion.getNombre());
         }
 
+        desconectarWs(usuario.getCorreo());
         return mapToDTO(guardada);
     }
 
@@ -103,8 +127,18 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
 
         asignacion.setEstado(EstadoAsignacion.FINALIZADA);
         asignacion.setHoraFin(LocalDateTime.now());
+        if (asignacion.getUsuario() != null) {
+            desconectarWs(asignacion.getUsuario().getCorreo());
+        }
         log.info("Asignación ID {} finalizada para operario {}", id, asignacion.getUsuario().getCorreo());
         return mapToDTO(asignacion);
+    }
+
+    private void desconectarWs(String correo) {
+        if (correo != null && webSocketSessionRegistry != null) {
+            final String correoFinal = correo;
+            TransaccionUtil.ejecutarDespuesDeCommit(() -> webSocketSessionRegistry.desconectarUsuario(correoFinal));
+        }
     }
 
     @Override
@@ -129,35 +163,26 @@ public class AsignacionOperarioServiceImpl implements AsignacionOperarioService 
     }
 
     private String resolverCorreoOperarioRestringido() {
-        org.springframework.security.core.Authentication auth =
-                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+        Usuario usuarioAuth = authenticatedUserProvider.requerirUsuarioActivo(null);
+        NombreRol rol = usuarioAuth.getRol() != null ? usuarioAuth.getRol().getNombre() : null;
+        if (NombreRol.OPERARIO.equals(rol)) {
+            return usuarioAuth.getCorreo();
+        }
+        if (NombreRol.ADMINISTRADOR.equals(rol) || NombreRol.COORDINADOR.equals(rol) || NombreRol.TAQUILLERO.equals(rol)) {
             return null;
         }
-        boolean esOperario = auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_OPERARIO".equals(a.getAuthority()));
-        boolean esRolAmplio = auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority())
-                        || "ROLE_COORDINADOR".equals(a.getAuthority())
-                        || "ROLE_TAQUILLERO".equals(a.getAuthority()));
-        return (esOperario && !esRolAmplio) ? auth.getName() : null;
+        throw new AccessDeniedException("Rol no autorizado para consultar asignaciones.");
     }
 
     private void validarAccesoOperario(Long usuarioId) {
-        org.springframework.security.core.Authentication auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
-            boolean esOperario = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ROLE_OPERARIO".equals(a.getAuthority()));
-            boolean esAdminOTaquillero = auth.getAuthorities().stream()
-                    .anyMatch(a -> "ROLE_ADMINISTRADOR".equals(a.getAuthority())
-                            || "ROLE_TAQUILLERO".equals(a.getAuthority())
-                            || "ROLE_COORDINADOR".equals(a.getAuthority()));
-            if (esOperario && !esAdminOTaquillero) {
-                Usuario usuarioAuth = usuarioRepository.findByCorreo(auth.getName()).orElse(null);
-                if (usuarioAuth != null && !usuarioAuth.getId().equals(usuarioId)) {
-                    throw new org.springframework.security.access.AccessDeniedException("No tiene permisos para consultar la asignación de otro operario.");
-                }
-            }
+        Usuario usuarioAuth = authenticatedUserProvider.requerirUsuarioActivo(null);
+        NombreRol rol = usuarioAuth.getRol() != null ? usuarioAuth.getRol().getNombre() : null;
+        if (NombreRol.OPERARIO.equals(rol) && !usuarioAuth.getId().equals(usuarioId)) {
+            throw new AccessDeniedException("No tiene permisos para consultar la asignación de otro operario.");
+        }
+        if (!NombreRol.OPERARIO.equals(rol) && !NombreRol.ADMINISTRADOR.equals(rol)
+                && !NombreRol.COORDINADOR.equals(rol) && !NombreRol.TAQUILLERO.equals(rol)) {
+            throw new AccessDeniedException("Rol no autorizado para consultar asignaciones.");
         }
     }
 

@@ -3,9 +3,12 @@ package com.software.territoriodeninos.service;
 import com.software.territoriodeninos.dto.tienda.ReservaAlquilerItemDTO;
 import com.software.territoriodeninos.dto.tienda.ReservaAlquilerResponseDTO;
 import com.software.territoriodeninos.dto.tienda.TicketOnlineDTO;
+import com.software.territoriodeninos.entity.ConfiguracionParque;
+import com.software.territoriodeninos.repository.ConfiguracionParqueRepository;
 import com.software.territoriodeninos.util.IngresoTextoFormatter;
 import com.software.territoriodeninos.util.MetodoPago;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -30,11 +33,15 @@ public class EmailServiceImpl implements EmailService {
 
     private final JavaMailSender mailSender;
 
+    @Autowired(required = false)
+    private ConfiguracionParqueRepository configuracionParqueRepository;
+
     public EmailServiceImpl(JavaMailSender mailSender) {
         this.mailSender = mailSender;
     }
 
     @Override
+    @Async
     public void enviarCorreoRecuperacion(String destinatario, String enlaceRecuperacion) {
         String destinatarioSeguro = sanitizarCabecera(destinatario);
         try {
@@ -79,9 +86,9 @@ public class EmailServiceImpl implements EmailService {
             mensaje.setSubject("¡Tus Boletos para Territorio de Niños! - Orden #" + codigoOrdenSeguro);
 
             StringBuilder sb = new StringBuilder();
-            sb.append("¡Hola, ").append(nombreCliente).append("!\n\n");
+            sb.append("¡Hola, ").append(sanitizarCabecera(nombreCliente)).append("!\n\n");
             sb.append("Tu compra ha sido confirmada con éxito. Aquí tienes el resumen de tu factura y tus boletos para ingresar al parque:\n\n");
-            sb.append("Código de Orden: ").append(codigoOrden).append("\n\n");
+            sb.append("Código de Orden: ").append(codigoOrdenSeguro).append("\n\n");
 
             if (total != null || subtotal != null || impuestos != null || metodoPago != null) {
                 sb.append("--- RESUMEN DE FACTURA / COMPROBANTE ---\n");
@@ -109,13 +116,13 @@ public class EmailServiceImpl implements EmailService {
                     if (!IngresoTextoFormatter.AHORA.equalsIgnoreCase(ingreso)) {
                         hayDiferidos = true;
                     }
-                    sb.append("• ").append(t.atraccionNombre())
-                      .append(" - Para: ").append(t.menorNombre());
+                    sb.append("• ").append(sanitizarCabecera(t.atraccionNombre()))
+                      .append(" - Para: ").append(sanitizarCabecera(t.menorNombre()));
                     if (t.menorEdad() != null) {
                         sb.append(" (").append(t.menorEdad()).append(" años)");
                     }
                     sb.append("\n")
-                      .append("  Modalidad: ").append(t.modalidadTexto()).append("\n");
+                      .append("  Modalidad: ").append(sanitizarCabecera(t.modalidadTexto())).append("\n");
                     if (t.precioUnitario() != null) {
                         sb.append("  Valor: ").append(formatearMoneda(t.precioUnitario())).append(" COP\n");
                     }
@@ -155,20 +162,33 @@ public class EmailServiceImpl implements EmailService {
             mensaje.setTo(destinatarioSeguro);
             mensaje.setSubject("Reserva de Alquiler para Fiestas - " + codigoSeguro + " | Territorio de Niños");
 
+            ConfiguracionParque cfg = configuracionParqueRepository != null
+                    ? configuracionParqueRepository.findFirstByOrderByIdAsc().orElse(null)
+                    : null;
+            String marcaComercial = (cfg != null && StringUtils.hasText(cfg.getNombreComercial()))
+                    ? sanitizarCabecera(cfg.getNombreComercial())
+                    : "Territorio de Niños";
+            String esloganParque = (cfg != null && StringUtils.hasText(cfg.getEslogan()))
+                    ? sanitizarCabecera(cfg.getEslogan())
+                    : "Inflamos tu Diversión";
+            String telefonoParque = (cfg != null && StringUtils.hasText(cfg.getTelefono()))
+                    ? sanitizarCabecera(cfg.getTelefono())
+                    : null;
+
             StringBuilder sb = new StringBuilder();
-            sb.append("¡Hola, ").append(reserva.nombreCliente()).append("!\n\n");
-            sb.append("Hemos recibido tu solicitud de Alquiler para Fiestas en Territorio de Niños.\n\n");
-            sb.append("Código de Reserva: ").append(reserva.codigoReserva()).append("\n");
+            sb.append("¡Hola, ").append(sanitizarCabecera(reserva.nombreCliente())).append("!\n\n");
+            sb.append("Hemos recibido tu solicitud de Alquiler para Fiestas en ").append(marcaComercial).append(".\n\n");
+            sb.append("Código de Reserva: ").append(codigoSeguro).append("\n");
             sb.append("Estado: ").append(reserva.estado()).append("\n");
-            sb.append("Fecha del Evento: ").append(reserva.fechaEvento()).append(" a las ").append(reserva.horaInicio()).append("\n");
-            sb.append("Municipio: ").append(reserva.municipio()).append(" — Dirección: ").append(reserva.direccionEvento()).append("\n");
+            sb.append("Fecha del Evento: ").append(reserva.fechaEvento()).append(" a las ").append(sanitizarCabecera(reserva.horaInicio())).append("\n");
+            sb.append("Municipio: ").append(sanitizarCabecera(reserva.municipio())).append(" — Dirección: ").append(sanitizarCabecera(reserva.direccionEvento())).append("\n");
             if (reserva.horasAdicionales() != null && reserva.horasAdicionales() > 0) {
                 sb.append("Horas adicionales solicitadas: ").append(reserva.horasAdicionales()).append("\n");
             }
             sb.append("\n--- ATRACCIONES SELECCIONADAS ---\n");
             if (reserva.items() != null) {
                 for (ReservaAlquilerItemDTO item : reserva.items()) {
-                    sb.append("• ").append(item.nombrePaquete()).append(" x ").append(item.cantidad());
+                    sb.append("• ").append(sanitizarCabecera(item.nombrePaquete())).append(" x ").append(item.cantidad());
                     if (item.bajoCotizacion()) {
                         sb.append(" (Bajo cotización)\n");
                     } else {
@@ -186,9 +206,11 @@ public class EmailServiceImpl implements EmailService {
             if (reserva.requiereCotizacionItems()) {
                 sb.append("* Nota: Tu reserva incluye atracciones bajo cotización; nuestro equipo te confirmará el valor final.\n");
             }
-            sb.append("\nTodos nuestros paquetes incluyen 4 horas de servicio, 1 operario y transporte gratis dentro de Armenia.\n");
-            sb.append("Puedes consultar el estado de tu reserva en nuestra web con tu código y número de documento.\n\n");
-            sb.append("¡Gracias por elegir Territorio de Niños — Inflamos tu Diversión!");
+            sb.append("\nPuedes consultar el estado de tu reserva en nuestra web con tu código y número de documento.\n");
+            if (telefonoParque != null) {
+                sb.append("Contacto: ").append(telefonoParque).append("\n");
+            }
+            sb.append("\n¡Gracias por elegir ").append(marcaComercial).append(" — ").append(esloganParque).append("!");
 
             mensaje.setText(sb.toString());
             mailSender.send(mensaje);
@@ -204,7 +226,7 @@ public class EmailServiceImpl implements EmailService {
         if (valor == null) {
             return "";
         }
-        return valor.replace("\r", "").replace("\n", "").replace("\0", "").trim();
+        return valor.replaceAll("[\\r\\n\\p{Cntrl}]", "").trim();
     }
 
     private String enmascararCorreo(String correo) {

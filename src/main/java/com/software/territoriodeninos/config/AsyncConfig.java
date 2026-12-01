@@ -7,7 +7,6 @@ import org.springframework.scheduling.annotation.AsyncConfigurer;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.concurrent.Executor;
-import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * Pool acotado para tareas @Async (envío de correos) que evita crear hilos ilimitados
@@ -24,7 +23,9 @@ public class AsyncConfig implements AsyncConfigurer {
         executor.setMaxPoolSize(4);
         executor.setQueueCapacity(200);
         executor.setThreadNamePrefix("tdn-async-");
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setRejectedExecutionHandler((r, exec) ->
+                log.error("Cola de tareas asíncronas llena ({} elementos); tarea {} descartada sin bloquear hilo HTTP.",
+                        exec.getQueue().size(), r.getClass().getSimpleName()));
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(20);
         executor.initialize();

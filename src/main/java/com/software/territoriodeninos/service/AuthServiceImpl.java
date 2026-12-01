@@ -16,13 +16,17 @@ import com.software.territoriodeninos.repository.UsuarioRepository;
 import com.software.territoriodeninos.security.JwtUtil;
 import com.software.territoriodeninos.security.LoginAttemptService;
 import com.software.territoriodeninos.security.TokenBlacklistService;
+import com.software.territoriodeninos.security.WebSocketSessionRegistry;
 import com.software.territoriodeninos.util.EstadoAsignacion;
 import com.software.territoriodeninos.util.EstadoTurnoCaja;
 import com.software.territoriodeninos.util.EstadoUsuario;
 import com.software.territoriodeninos.util.HashUtil;
 import com.software.territoriodeninos.util.NombreRol;
+import com.software.territoriodeninos.util.TransaccionUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailException;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -57,6 +61,9 @@ public class AuthServiceImpl implements AuthService {
     private final TokenBlacklistService tokenBlacklistService;
     private final TurnoCajaRepository turnoCajaRepository;
     private final AsignacionOperarioRepository asignacionOperarioRepository;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private WebSocketSessionRegistry webSocketSessionRegistry;
 
     @Value("${app.frontend.public-url:${app.frontend.url:http://localhost:4200}}")
     private String frontendUrl;
@@ -145,14 +152,17 @@ public class AuthServiceImpl implements AuthService {
 
             tokenRepository.save(resetToken);
 
-            try {
-                String baseUrl = resolverBaseUrlFrontend();
-                String resetUrl = baseUrl + "/reset-password?token=" + tokenPlano;
-                emailService.enviarCorreoRecuperacion(usuario.getCorreo(), resetUrl);
-                log.info("Token de recuperación generado para: {}", correoNormalizado);
-            } catch (MailException e) {
-                log.warn("No se pudo enviar el correo de recuperación a {}: {}", correoNormalizado, e.getMessage());
-            }
+            String baseUrl = resolverBaseUrlFrontend();
+            String resetUrl = baseUrl + "/reset-password?token=" + tokenPlano;
+            final String destinoCorreo = usuario.getCorreo();
+            TransaccionUtil.ejecutarDespuesDeCommit(() -> {
+                try {
+                    emailService.enviarCorreoRecuperacion(destinoCorreo, resetUrl);
+                    log.info("Token de recuperación enviado de forma asíncrona para: {}", correoNormalizado);
+                } catch (MailException e) {
+                    log.warn("No se pudo enviar el correo de recuperación a {}: {}", correoNormalizado, e.getMessage());
+                }
+            });
         } else {
             log.warn("Solicitud de recuperación para correo inexistente o inactivo: {}", correoNormalizado);
         }
@@ -238,6 +248,10 @@ public class AuthServiceImpl implements AuthService {
         }
 
         tokenBlacklistService.revocar(token);
+        if (correo != null && webSocketSessionRegistry != null) {
+            final String correoDesconectar = correo;
+            TransaccionUtil.ejecutarDespuesDeCommit(() -> webSocketSessionRegistry.desconectarUsuario(correoDesconectar));
+        }
         log.info("Token JWT revocado en logout");
     }
 

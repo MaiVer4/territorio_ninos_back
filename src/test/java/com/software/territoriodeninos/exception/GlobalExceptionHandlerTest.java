@@ -220,5 +220,10 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.BAD_REQUEST, cvResp.getStatusCode());
         assertEquals("La lista no puede estar vacía", cvResp.getBody().getDetalles());
         assertFalse(cvResp.getBody().getDetalles().toString().contains("validarVenta.items"));
+
+        var optLock = new org.springframework.orm.ObjectOptimisticLockingFailureException("TurnoCaja", 5L);
+        ResponseEntity<ErrorResponse> lockResp = exceptionHandler.handleOptimisticLocking(optLock);
+        assertEquals(HttpStatus.CONFLICT, lockResp.getStatusCode());
+        assertEquals("Conflicto de concurrencia", lockResp.getBody().getMensaje());
     }
 }

@@ -4,6 +4,7 @@ import com.software.territoriodeninos.exception.TokenInvalidoException;
 import com.software.territoriodeninos.repository.AsignacionOperarioRepository;
 import com.software.territoriodeninos.security.JwtUtil;
 import com.software.territoriodeninos.security.TokenBlacklistService;
+import com.software.territoriodeninos.security.WebSocketSessionRegistry;
 import com.software.territoriodeninos.util.HashUtil;
 import io.jsonwebtoken.Claims;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,9 +21,14 @@ import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.WebSocketHandler;
+import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
+import org.springframework.web.socket.handler.WebSocketHandlerDecorator;
 
 import java.security.Principal;
 import java.time.Instant;
@@ -45,6 +51,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final TokenBlacklistService tokenBlacklistService;
     private final AsignacionOperarioRepository asignacionOperarioRepository;
     private final CorsOriginsResolver corsOriginsResolver;
+    private WebSocketSessionRegistry webSocketSessionRegistry;
+
+    @Autowired(required = false)
+    public void setWebSocketSessionRegistry(WebSocketSessionRegistry webSocketSessionRegistry) {
+        this.webSocketSessionRegistry = webSocketSessionRegistry;
+    }
 
     @Autowired
     public WebSocketConfig(
@@ -83,6 +95,27 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     }
 
     @Override
+    public void configureWebSocketTransport(WebSocketTransportRegistration registration) {
+        registration.addDecoratorFactory((WebSocketHandler delegate) -> new WebSocketHandlerDecorator(delegate) {
+            @Override
+            public void afterConnectionEstablished(@NonNull WebSocketSession session) throws Exception {
+                if (webSocketSessionRegistry != null) {
+                    webSocketSessionRegistry.registrarTransporte(session);
+                }
+                super.afterConnectionEstablished(session);
+            }
+
+            @Override
+            public void afterConnectionClosed(@NonNull WebSocketSession session, @NonNull CloseStatus closeStatus) throws Exception {
+                if (webSocketSessionRegistry != null) {
+                    webSocketSessionRegistry.removerSesion(session.getId());
+                }
+                super.afterConnectionClosed(session, closeStatus);
+            }
+        });
+    }
+
+    @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(new ChannelInterceptor() {
             @Override
@@ -93,7 +126,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 }
 
                 StompCommand command = accessor.getCommand();
-                if (StompCommand.CONNECT.equals(command)) {
+                if (StompCommand.CONNECT.equals(command) || StompCommand.STOMP.equals(command)) {
                     autenticarConexion(accessor);
                 } else if (StompCommand.SUBSCRIBE.equals(command)) {
                     asegurarSesionActiva(accessor);
@@ -101,6 +134,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 } else if (StompCommand.SEND.equals(command)) {
                     asegurarSesionActiva(accessor);
                     throw new TokenInvalidoException("Envío de mensajes STOMP desde cliente no permitido.");
+                } else if (StompCommand.DISCONNECT.equals(command)) {
+                    if (webSocketSessionRegistry != null) {
+                        webSocketSessionRegistry.removerSesion(accessor.getSessionId());
+                    }
                 }
 
                 return message;
@@ -111,7 +148,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 if (authHeader == null || !authHeader.startsWith("Bearer ")) {
                     throw new TokenInvalidoException("Encabezado de autorización ausente o inválido para conexión WebSocket.");
                 }
-                accessor.setUser(autenticarToken(authHeader, accessor));
+                UsernamePasswordAuthenticationToken authToken = autenticarToken(authHeader, accessor);
+                accessor.setUser(authToken);
+                if (webSocketSessionRegistry != null && authToken.getName() != null) {
+                    webSocketSessionRegistry.asociarUsuario(accessor.getSessionId(), authToken.getName());
+                }
             }
 
             private void asegurarSesionActiva(StompHeaderAccessor accessor) {
