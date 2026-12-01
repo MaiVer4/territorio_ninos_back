@@ -4,7 +4,9 @@ import com.software.territoriodeninos.dto.tienda.CatalogoAtraccionOnlineDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineRequestDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineResponseDTO;
 import com.software.territoriodeninos.dto.tienda.ItemCompraOnlineDTO;
+import com.software.territoriodeninos.dto.tienda.WebhookPagoTiendaResponseDTO;
 import com.software.territoriodeninos.entity.*;
+import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.*;
 import com.software.territoriodeninos.util.*;
@@ -402,18 +404,23 @@ class TiendaServiceImplTest {
     }
 
     @Test
-    @DisplayName("procesarCompraOnline - Idempotency-Key devuelve la orden existente sin duplicar venta ni tickets")
+    @DisplayName("procesarCompraOnline - Idempotency-Key devuelve la orden existente y rechaza colisión entre clientes")
     void procesarCompraOnline_ConIdempotencyKey_NoDuplica() {
+        String keyValida = "idem-compra-test-0001";
         ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Lucas", 6, 1);
         CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
                 "1098765432", "Carlos", "Mendoza", "3101234567",
                 "carlos@gmail.com", MetodoPago.NEQUI, List.of(item), null
         );
+        String fingerprint = IdempotencyUtil.calcularFingerprint(
+                "1098765432", "carlos@gmail.com", "NEQUI", "1|100|null|lucas|6|1"
+        );
         Venta existente = Venta.builder()
                 .id(77L)
                 .cliente(clienteExistente)
                 .codigoOrden("ORD-IDEM-777")
-                .idempotencyKey("idem-abc")
+                .idempotencyKey(keyValida)
+                .idempotencyFingerprint(fingerprint)
                 .subtotal(BigDecimal.valueOf(15000))
                 .impuestos(BigDecimal.ZERO)
                 .montoTotal(BigDecimal.valueOf(15000))
@@ -421,14 +428,21 @@ class TiendaServiceImplTest {
                 .estadoVenta(EstadoVenta.PAGADO)
                 .fechaVenta(LocalDateTime.now())
                 .build();
-        when(ventaRepository.findByIdempotencyKey("idem-abc")).thenReturn(Optional.of(existente));
+        when(ventaRepository.findByIdempotencyKey(keyValida)).thenReturn(Optional.of(existente));
         when(ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(77L)).thenReturn(List.of());
 
-        CompraOnlineResponseDTO res = tiendaService.procesarCompraOnline(req, "idem-abc");
+        CompraOnlineResponseDTO res = tiendaService.procesarCompraOnline(req, keyValida);
 
         assertEquals("ORD-IDEM-777", res.codigoOrden());
         verify(ventaRepository, never()).save(any());
         verifyNoInteractions(emailService);
+
+        CompraOnlineRequestDTO reqAtacante = new CompraOnlineRequestDTO(
+                "9999999999", "Otro", "Cliente", "3109999999",
+                "otro@gmail.com", MetodoPago.NEQUI, List.of(item), null
+        );
+        assertThrows(ConflictoException.class, () -> tiendaService.procesarCompraOnline(reqAtacante, keyValida));
+        assertThrows(ReglaNegocioException.class, () -> tiendaService.procesarCompraOnline(req, "idem-abc"));
     }
 
     @Test
@@ -514,9 +528,10 @@ class TiendaServiceImplTest {
         when(ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(501L)).thenReturn(List.of());
         when(ticketRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
 
-        CompraOnlineResponseDTO confirmada = tiendaService.confirmarPagoWebhook(payload, hex.toString());
-        assertEquals(1, confirmada.tickets().size());
+        WebhookPagoTiendaResponseDTO confirmada = tiendaService.confirmarPagoWebhook(payload, hex.toString());
+        assertEquals(1, confirmada.cantidadTicketsEmitidos());
         assertEquals(EstadoVenta.PAGADO, confirmada.estadoVenta());
+        assertTrue(confirmada.procesado());
         verify(emailService, times(1)).enviarBoletasCompraOnline(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
@@ -538,5 +553,56 @@ class TiendaServiceImplTest {
                 .thenReturn(Optional.of(Menor.builder().id(20L).nombreCompleto("Lucas").edad(8).cliente(clienteExistente).build()));
 
         assertThrows(ReglaNegocioException.class, () -> tiendaService.procesarCompraOnline(reqToro));
+    }
+
+    @Test
+    @DisplayName("confirmarPagoWebhook - Rechaza monto discrepante (409) y timestamp fuera de ventana (403); conserva snapshot en PENDIENTE")
+    void confirmarPagoWebhook_ValidaMontoReplayYSnapshot() throws Exception {
+        tiendaService.setPagoSimuladoHabilitado(false);
+        String secret = "super-secret-webhook-key-32bytes!";
+        tiendaService.setWebhookSecret(secret);
+
+        ItemCompraOnlineDTO item = new ItemCompraOnlineDTO(1L, 100L, null, "Camila", 7, 1);
+        CompraOnlineRequestDTO req = new CompraOnlineRequestDTO(
+                "1098765432", "Otro", "Nombre", "3101234567",
+                "otro@correo.com", MetodoPago.NEQUI, List.of(item), null
+        );
+        when(clienteRepository.findByNumeroDocumento("1098765432")).thenReturn(Optional.of(clienteExistente));
+        when(atraccionRepository.findById(1L)).thenReturn(Optional.of(atraccionActiva));
+        when(tarifaTiempoRepository.findById(100L)).thenReturn(Optional.of(tarifaTiempo));
+        when(ventaRepository.save(any(Venta.class))).thenAnswer(inv -> {
+            Venta v = inv.getArgument(0);
+            v.setId(502L);
+            return v;
+        });
+        when(detalleVentaRepository.save(any(DetalleVenta.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        tiendaService.procesarCompraOnline(req);
+        verify(ventaRepository).save(argThat(v ->
+                EstadoVenta.PENDIENTE.equals(v.getEstadoVenta())
+                        && v.getMontoRecibido() != null
+                        && v.getMontoRecibido().compareTo(BigDecimal.ZERO) == 0
+        ));
+        verify(detalleVentaRepository).save(argThat(d ->
+                "Camila".equals(d.getMenorNombreSnapshot()) && Integer.valueOf(7).equals(d.getMenorEdadSnapshot())
+        ));
+
+        String payloadMontoMal = "{\"codigoOrden\":\"ORD-W1\",\"estado\":\"APROBADO\",\"monto\":1000}";
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] digest = mac.doFinal(payloadMontoMal.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) hex.append(String.format("%02x", b));
+
+        Venta ventaPendiente = Venta.builder()
+                .id(502L).cliente(clienteExistente).codigoOrden("ORD-W1")
+                .montoTotal(BigDecimal.valueOf(15000)).estadoVenta(EstadoVenta.PENDIENTE).congelada(false)
+                .build();
+        when(ventaRepository.findByCodigoOrden("ORD-W1")).thenReturn(Optional.of(ventaPendiente));
+
+        assertThrows(ConflictoException.class,
+                () -> tiendaService.confirmarPagoWebhook(payloadMontoMal, hex.toString()));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> tiendaService.confirmarPagoWebhook(payloadMontoMal, hex.toString(), "1000"));
     }
 }

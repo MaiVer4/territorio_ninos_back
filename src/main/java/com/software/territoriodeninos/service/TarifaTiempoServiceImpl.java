@@ -32,6 +32,10 @@ public class TarifaTiempoServiceImpl implements TarifaTiempoService {
     private AtraccionService atraccionService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private TiendaCatalogoService tiendaCatalogoService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DetalleVentaRepository detalleVentaRepository;
 
     @Override
@@ -52,9 +56,7 @@ public class TarifaTiempoServiceImpl implements TarifaTiempoService {
                 .build();
 
         TarifaTiempo guardada = tarifaTiempoRepository.save(tarifa);
-        if (atraccionService != null) {
-            atraccionService.invalidarCacheCatalogo();
-        }
+        invalidarCacheDespuesDeCommit();
         log.info("Tarifa de tiempo creada para atracción {} de {} min: ${}",
                 atraccion.getNombre(), guardada.getDuracionMinutos(), guardada.getPrecio());
         return mapToDTO(guardada);
@@ -99,9 +101,7 @@ public class TarifaTiempoServiceImpl implements TarifaTiempoService {
             tarifa.setActivo(request.activo());
         }
 
-        if (atraccionService != null) {
-            atraccionService.invalidarCacheCatalogo();
-        }
+        invalidarCacheDespuesDeCommit();
 
         log.info("Tarifa de tiempo con ID {} actualizada", id);
         return mapToDTO(tarifa);
@@ -113,10 +113,21 @@ public class TarifaTiempoServiceImpl implements TarifaTiempoService {
         boolean enUso = detalleVentaRepository != null && detalleVentaRepository.existsByTarifaTiempoId(id);
         tarifa.setActivo(false);
         tarifaTiempoRepository.save(tarifa);
-        if (atraccionService != null) {
-            atraccionService.invalidarCacheCatalogo();
-        }
+        invalidarCacheDespuesDeCommit();
         log.info("Tarifa de tiempo con ID {} desactivada lógicamente{}", id, enUso ? " (referenciada en ventas)" : "");
+    }
+
+    private void invalidarCacheDespuesDeCommit() {
+        if (atraccionService != null || tiendaCatalogoService != null) {
+            com.software.territoriodeninos.util.TransaccionUtil.ejecutarDespuesDeCommit(() -> {
+                if (atraccionService != null) {
+                    atraccionService.invalidarCacheCatalogo();
+                }
+                if (tiendaCatalogoService != null) {
+                    tiendaCatalogoService.invalidarCache();
+                }
+            });
+        }
     }
 
     private Atraccion findAtraccion(Long id) {

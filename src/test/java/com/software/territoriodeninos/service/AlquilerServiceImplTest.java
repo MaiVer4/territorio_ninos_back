@@ -177,16 +177,22 @@ class AlquilerServiceImplTest {
     }
 
     @Test
-    void crearReservaPublica_conIdempotencyKeyExistente_retornaReservaSinDuplicar() {
+    void crearReservaPublica_conIdempotencyKeyExistente_retornaReservaSinDuplicarYRechazaMismatch() {
+        String keyValida = "idem-alquiler-key-0001";
+        LocalDate fechaEvento = LocalDate.now().plusDays(5);
+        String fingerprint = com.software.territoriodeninos.util.IdempotencyUtil.calcularFingerprint(
+                "1094999111", "laura@test.com", String.valueOf(fechaEvento), "ANTICIPO", "8:1"
+        );
         ReservaAlquiler existente = ReservaAlquiler.builder()
                 .id(44L)
                 .codigoReserva("ALQ-20261129-XYZ1")
-                .idempotencyKey("idem-key-123")
+                .idempotencyKey(keyValida)
+                .idempotencyFingerprint(fingerprint)
                 .nombreCliente("Laura Gómez")
                 .documentoCliente("1094999111")
                 .telefonoCliente("3188223667")
                 .correoCliente("laura@test.com")
-                .fechaEvento(LocalDate.now().plusDays(5))
+                .fechaEvento(fechaEvento)
                 .horaInicio("14:00")
                 .municipio("Armenia")
                 .direccionEvento("Cra 14")
@@ -195,21 +201,32 @@ class AlquilerServiceImplTest {
                 .montoPagado(new BigDecimal("325000.00"))
                 .saldoPendiente(new BigDecimal("325000.00"))
                 .estado(EstadoReservaAlquiler.PENDIENTE)
+                .notasAdmin("Nota interna privada")
                 .build();
-        when(reservaRepository.findByIdempotencyKey("idem-key-123")).thenReturn(Optional.of(existente));
+        when(reservaRepository.findByIdempotencyKey(keyValida)).thenReturn(Optional.of(existente));
 
         ReservaAlquilerRequestDTO req = new ReservaAlquilerRequestDTO(
                 "Laura Gómez", "1094999111", "3188223667", "laura@test.com",
-                LocalDate.now().plusDays(5), "14:00", 0, "Armenia", "Barrio Granada Cra 14",
+                fechaEvento, "14:00", 0, "Armenia", "Barrio Granada Cra 14",
                 null, ModalidadPagoAlquiler.ANTICIPO, "NEQUI", "TX-NEQUI-123",
                 List.of(new ItemReservaAlquilerRequestDTO(8L, 1)), null
         );
 
-        ReservaAlquilerResponseDTO res = alquilerService.crearReservaPublica(req, "idem-key-123");
+        ReservaAlquilerResponseDTO res = alquilerService.crearReservaPublica(req, keyValida);
 
         assertEquals("ALQ-20261129-XYZ1", res.codigoReserva());
+        assertNull(res.notasAdmin());
         verify(reservaRepository, never()).save(any());
         verify(emailService, never()).enviarConfirmacionReservaAlquiler(any());
+
+        ReservaAlquilerRequestDTO reqOtroCliente = new ReservaAlquilerRequestDTO(
+                "Atacante", "9999999999", "3000000000", "otro@test.com",
+                fechaEvento, "14:00", 0, "Armenia", "Otra Dir",
+                null, ModalidadPagoAlquiler.ANTICIPO, "NEQUI", "TX-2",
+                List.of(new ItemReservaAlquilerRequestDTO(8L, 1)), null
+        );
+        assertThrows(ConflictoException.class, () -> alquilerService.crearReservaPublica(reqOtroCliente, keyValida));
+        assertThrows(ReglaNegocioException.class, () -> alquilerService.crearReservaPublica(req, "corta"));
     }
 
     @Test
@@ -231,10 +248,32 @@ class AlquilerServiceImplTest {
 
         ReservaAlquilerResponseDTO res = alquilerService.crearReservaPublica(req, null);
 
+        assertTrue(res.codigoReserva().matches("^ALQ-\\d{8}-[A-Z0-9]{10}$"));
         assertEquals(0, BigDecimal.ZERO.compareTo(res.montoPagado()));
         assertEquals(0, new BigDecimal("650000.00").compareTo(res.saldoPendiente()));
         assertEquals(EstadoReservaAlquiler.PENDIENTE, res.estado());
         assertTrue(res.requiereCotizacionItems());
+    }
+
+    @Test
+    void actualizarReservaAdmin_transicionInvalidaOMontoMayorQueCero_lanzaExcepcion() {
+        ReservaAlquiler pendiente = ReservaAlquiler.builder()
+                .id(11L)
+                .codigoReserva("ALQ-20261201-ABCDEFGHIJ")
+                .totalEstimado(BigDecimal.ZERO)
+                .montoPagado(BigDecimal.ZERO)
+                .saldoPendiente(BigDecimal.ZERO)
+                .estado(EstadoReservaAlquiler.PENDIENTE)
+                .build();
+        when(reservaRepository.findWithItemsById(11L)).thenReturn(Optional.of(pendiente));
+
+        assertThrows(ConflictoException.class, () -> alquilerService.actualizarReservaAdmin(
+                11L, new ReservaAlquilerAdminUpdateDTO(EstadoReservaAlquiler.FINALIZADA, null, null, null)
+        ));
+
+        assertThrows(ReglaNegocioException.class, () -> alquilerService.actualizarReservaAdmin(
+                11L, new ReservaAlquilerAdminUpdateDTO(null, BigDecimal.ZERO, new BigDecimal("100.00"), null)
+        ));
     }
 
     @Test

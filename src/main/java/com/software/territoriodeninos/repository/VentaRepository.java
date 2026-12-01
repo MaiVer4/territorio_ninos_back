@@ -32,7 +32,7 @@ public interface VentaRepository extends JpaRepository<Venta, Long> {
     boolean existsByCodigoOrden(String codigoOrden);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("UPDATE Venta v SET v.estadoVenta = com.software.territoriodeninos.util.EstadoVenta.PAGADO, v.congelada = true WHERE v.id = :id AND v.estadoVenta = com.software.territoriodeninos.util.EstadoVenta.PENDIENTE AND v.congelada = false")
+    @Query("UPDATE Venta v SET v.estadoVenta = com.software.territoriodeninos.util.EstadoVenta.PAGADO, v.congelada = true, v.montoRecibido = v.montoTotal WHERE v.id = :id AND v.estadoVenta = com.software.territoriodeninos.util.EstadoVenta.PENDIENTE AND v.congelada = false")
     int confirmarPagoPendiente(@Param("id") Long id);
 
     /**

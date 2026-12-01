@@ -57,6 +57,7 @@ public record ReservaAlquilerRequestDTO(
     String codigoReferenciaPago,
 
     @NotEmpty(message = "Debe seleccionar al menos un paquete de alquiler")
+    @Size(max = 20, message = "No puede solicitar más de 20 paquetes en una misma reserva")
     @Valid
     List<ItemReservaAlquilerRequestDTO> items,
 

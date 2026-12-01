@@ -4,6 +4,7 @@ import com.software.territoriodeninos.dto.tienda.CatalogoAtraccionOnlineDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineRequestDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineResponseDTO;
 import com.software.territoriodeninos.dto.tienda.TicketOnlineDTO;
+import com.software.territoriodeninos.dto.tienda.WebhookPagoTiendaResponseDTO;
 import com.software.territoriodeninos.security.TiendaRateLimitService;
 import com.software.territoriodeninos.service.TiendaService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -54,11 +55,12 @@ public class TiendaPublicaController {
 
     @PostMapping("/pagos/webhook")
     @Operation(summary = "Confirmar pago pendiente desde pasarela externa mediante firma HMAC-SHA256")
-    public ResponseEntity<CompraOnlineResponseDTO> confirmarPagoWebhook(
+    public ResponseEntity<WebhookPagoTiendaResponseDTO> confirmarPagoWebhook(
             @RequestBody String rawPayload,
-            @RequestHeader(value = "X-Webhook-Signature", required = false) String signatureHeader
+            @RequestHeader(value = "X-Webhook-Signature", required = false) String signatureHeader,
+            @RequestHeader(value = "X-Webhook-Timestamp", required = false) String timestampHeader
     ) {
-        return ResponseEntity.ok(tiendaService.confirmarPagoWebhook(rawPayload, signatureHeader));
+        return ResponseEntity.ok(tiendaService.confirmarPagoWebhook(rawPayload, signatureHeader, timestampHeader));
     }
 
     @GetMapping("/mis-boletos")

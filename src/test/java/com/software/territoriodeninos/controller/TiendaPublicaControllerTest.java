@@ -7,6 +7,7 @@ import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.service.TiendaService;
 import com.software.territoriodeninos.util.EstadoAtraccion;
 import com.software.territoriodeninos.util.EstadoTicket;
+import com.software.territoriodeninos.util.EstadoVenta;
 import com.software.territoriodeninos.util.MetodoPago;
 import com.software.territoriodeninos.util.TipoAtraccion;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -194,18 +196,19 @@ class TiendaPublicaControllerTest {
     @Test
     @DisplayName("POST /api/tienda/pagos/webhook - Confirma orden delegando firma HMAC al servicio")
     void confirmarPagoWebhook_Retorna200() throws Exception {
-        CompraOnlineResponseDTO resp = new CompraOnlineResponseDTO(
-                50L, "ORD-WH-1", "1098765432", "Carlos Mendoza",
-                "carlos@gmail.com", BigDecimal.valueOf(15000), BigDecimal.ZERO,
-                BigDecimal.valueOf(15000), MetodoPago.NEQUI, LocalDateTime.now(), List.of()
+        WebhookPagoTiendaResponseDTO resp = new WebhookPagoTiendaResponseDTO(
+                "ORD-WH-1", EstadoVenta.PAGADO, 1, true, BigDecimal.valueOf(15000)
         );
-        when(tiendaService.confirmarPagoWebhook(any(), eq("sig-hmac"))).thenReturn(resp);
+        when(tiendaService.confirmarPagoWebhook(any(), eq("sig-hmac"), isNull())).thenReturn(resp);
 
         mockMvc.perform(post("/api/tienda/pagos/webhook")
                         .header("X-Webhook-Signature", "sig-hmac")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"codigoOrden\":\"ORD-WH-1\",\"estado\":\"APROBADO\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.codigoOrden", is("ORD-WH-1")));
+                .andExpect(jsonPath("$.codigoOrden", is("ORD-WH-1")))
+                .andExpect(jsonPath("$.estadoVenta", is("PAGADO")))
+                .andExpect(jsonPath("$.cantidadTicketsEmitidos", is(1)))
+                .andExpect(jsonPath("$.procesado", is(true)));
     }
 }

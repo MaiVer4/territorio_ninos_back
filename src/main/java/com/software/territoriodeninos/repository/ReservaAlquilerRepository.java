@@ -17,13 +17,11 @@ public interface ReservaAlquilerRepository extends JpaRepository<ReservaAlquiler
     @EntityGraph(attributePaths = {"items"})
     List<ReservaAlquiler> findAllByOrderByFechaCreacionDesc();
 
-    @EntityGraph(attributePaths = {"items"})
     Page<ReservaAlquiler> findAllByOrderByFechaCreacionDesc(Pageable pageable);
 
     @EntityGraph(attributePaths = {"items"})
     List<ReservaAlquiler> findByEstadoOrderByFechaCreacionDesc(EstadoReservaAlquiler estado);
 
-    @EntityGraph(attributePaths = {"items"})
     Page<ReservaAlquiler> findByEstadoOrderByFechaCreacionDesc(EstadoReservaAlquiler estado, Pageable pageable);
 
     @EntityGraph(attributePaths = {"items"})

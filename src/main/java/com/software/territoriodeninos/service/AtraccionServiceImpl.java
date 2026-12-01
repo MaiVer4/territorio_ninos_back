@@ -35,6 +35,11 @@ import org.springframework.transaction.annotation.Transactional;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.software.territoriodeninos.event.CatalogoInvalidadoEvent;
+import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -63,11 +68,19 @@ public class AtraccionServiceImpl implements AtraccionService {
     @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private PlatformTransactionManager transactionManager;
+
     @Value("${app.catalogo.cache-ttl-ms:5000}")
     private long cacheTtlMs = 5000L;
 
     private static final String CATALOGO_CACHE_KEY = "CATALOGO_ACTIVO";
     private volatile Cache<String, List<CatalogoAtraccionVentaDTO>> catalogoCache = construirCache(5000L);
+
+    @PostConstruct
+    void initCache() {
+        this.catalogoCache = construirCache(this.cacheTtlMs);
+    }
 
     public void setCacheTtlMs(long cacheTtlMs) {
         this.cacheTtlMs = cacheTtlMs;
@@ -198,9 +211,20 @@ public class AtraccionServiceImpl implements AtraccionService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<CatalogoAtraccionVentaDTO> obtenerCatalogoVenta() {
-        return catalogoCache.get(CATALOGO_CACHE_KEY, k -> construirCatalogoVenta());
+        List<CatalogoAtraccionVentaDTO> cached = catalogoCache.getIfPresent(CATALOGO_CACHE_KEY);
+        if (cached != null) {
+            return cached;
+        }
+        return catalogoCache.get(CATALOGO_CACHE_KEY, k -> {
+            if (transactionManager == null) {
+                return construirCatalogoVenta();
+            }
+            TransactionTemplate readTx = new TransactionTemplate(transactionManager);
+            readTx.setReadOnly(true);
+            return readTx.execute(status -> construirCatalogoVenta());
+        });
     }
 
     private List<CatalogoAtraccionVentaDTO> construirCatalogoVenta() {

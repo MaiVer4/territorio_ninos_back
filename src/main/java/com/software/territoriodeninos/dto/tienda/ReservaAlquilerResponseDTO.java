@@ -38,6 +38,14 @@ public record ReservaAlquilerResponseDTO(
     List<ReservaAlquilerItemDTO> items
 ) {
     public static ReservaAlquilerResponseDTO fromEntity(ReservaAlquiler entity) {
+        return fromEntity(entity, true);
+    }
+
+    public static ReservaAlquilerResponseDTO fromEntityPublico(ReservaAlquiler entity) {
+        return fromEntity(entity, false);
+    }
+
+    private static ReservaAlquilerResponseDTO fromEntity(ReservaAlquiler entity, boolean incluirNotasAdmin) {
         List<ReservaAlquilerItemDTO> itemsDto = entity.getItems() != null
                 ? entity.getItems().stream().map(ReservaAlquilerItemDTO::fromEntity).toList()
                 : List.of();
@@ -64,7 +72,7 @@ public record ReservaAlquilerResponseDTO(
                 Boolean.TRUE.equals(entity.getRequiereCotizacionTransporte()),
                 Boolean.TRUE.equals(entity.getRequiereCotizacionItems()),
                 entity.getEstado(),
-                entity.getNotasAdmin(),
+                incluirNotasAdmin ? entity.getNotasAdmin() : null,
                 entity.getFechaCreacion(),
                 itemsDto
         );

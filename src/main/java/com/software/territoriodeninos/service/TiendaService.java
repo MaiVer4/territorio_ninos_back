@@ -4,6 +4,7 @@ import com.software.territoriodeninos.dto.tienda.CatalogoAtraccionOnlineDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineRequestDTO;
 import com.software.territoriodeninos.dto.tienda.CompraOnlineResponseDTO;
 import com.software.territoriodeninos.dto.tienda.TicketOnlineDTO;
+import com.software.territoriodeninos.dto.tienda.WebhookPagoTiendaResponseDTO;
 
 import java.util.List;
 
@@ -17,7 +18,11 @@ public interface TiendaService {
 
     CompraOnlineResponseDTO procesarCompraOnline(CompraOnlineRequestDTO request, String idempotencyKey);
 
-    CompraOnlineResponseDTO confirmarPagoWebhook(String rawPayload, String signatureHeader);
+    default WebhookPagoTiendaResponseDTO confirmarPagoWebhook(String rawPayload, String signatureHeader) {
+        return confirmarPagoWebhook(rawPayload, signatureHeader, null);
+    }
+
+    WebhookPagoTiendaResponseDTO confirmarPagoWebhook(String rawPayload, String signatureHeader, String timestampHeader);
 
     default List<TicketOnlineDTO> consultarBoletosActivos(String documento, String correo) {
         return consultarBoletosActivos(documento, correo, null);

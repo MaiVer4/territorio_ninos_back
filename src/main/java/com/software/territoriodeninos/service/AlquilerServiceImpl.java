@@ -16,10 +16,14 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -42,6 +46,9 @@ public class AlquilerServiceImpl implements AlquilerService {
 
     @Setter(onMethod_ = {@Autowired(required = false)})
     private TiendaWebhookHelper tiendaWebhookHelper;
+
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private PlatformTransactionManager transactionManager;
 
     private final TiendaWebhookHelper webhookHelperFallback = new TiendaWebhookHelper();
 
@@ -84,13 +91,13 @@ public class AlquilerServiceImpl implements AlquilerService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReservaAlquilerResponseDTO crearReservaPublica(ReservaAlquilerRequestDTO request) {
         return crearReservaPublica(request, null);
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ReservaAlquilerResponseDTO crearReservaPublica(ReservaAlquilerRequestDTO request, String idempotencyKey) {
         if (request.website() != null && !request.website().isBlank()) {
             throw new ReglaNegocioException("Solicitud inválida.");
@@ -99,17 +106,69 @@ public class AlquilerServiceImpl implements AlquilerService {
             throw new ReglaNegocioException("La fecha del evento no puede ser anterior a hoy.");
         }
 
-        String idempotencyLimpia = null;
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            idempotencyLimpia = idempotencyKey.trim();
-            if (idempotencyLimpia.length() > 100) {
-                throw new ReglaNegocioException("La cabecera Idempotency-Key no puede superar 100 caracteres.");
-            }
-            Optional<ReservaAlquiler> existente = reservaRepository.findByIdempotencyKey(idempotencyLimpia);
+        String idempotencyLimpia = IdempotencyUtil.validarYNormalizarClave(idempotencyKey);
+        String fingerprint = idempotencyLimpia != null ? calcularFingerprintReserva(request) : null;
+
+        if (idempotencyLimpia != null) {
+            Optional<ReservaAlquilerResponseDTO> existente = buscarReservaIdempotenteSiValida(idempotencyLimpia, fingerprint);
             if (existente.isPresent()) {
-                return ReservaAlquilerResponseDTO.fromEntity(existente.get());
+                return existente.get();
             }
         }
+
+        if (transactionManager == null) {
+            return ejecutarCrearReservaTx(request, idempotencyLimpia, fingerprint);
+        }
+
+        try {
+            TransactionTemplate writeTx = new TransactionTemplate(transactionManager);
+            return writeTx.execute(status -> ejecutarCrearReservaTx(request, idempotencyLimpia, fingerprint));
+        } catch (DataIntegrityViolationException ex) {
+            if (idempotencyLimpia != null) {
+                TransactionTemplate readTx = new TransactionTemplate(transactionManager);
+                readTx.setReadOnly(true);
+                Optional<ReservaAlquilerResponseDTO> recuperada = readTx.execute(
+                        status -> buscarReservaIdempotenteSiValida(idempotencyLimpia, fingerprint)
+                );
+                if (recuperada != null && recuperada.isPresent()) {
+                    return recuperada.get();
+                }
+            }
+            throw ex;
+        }
+    }
+
+    private Optional<ReservaAlquilerResponseDTO> buscarReservaIdempotenteSiValida(String idempotencyLimpia, String fingerprint) {
+        Optional<ReservaAlquiler> existente = reservaRepository.findByIdempotencyKey(idempotencyLimpia);
+        if (existente.isEmpty()) {
+            return Optional.empty();
+        }
+        ReservaAlquiler reserva = existente.get();
+        if (!IdempotencyUtil.coincideFingerprint(reserva.getIdempotencyFingerprint(), fingerprint)) {
+            throw new ConflictoException("La cabecera Idempotency-Key ya fue utilizada para otra solicitud.");
+        }
+        return Optional.of(ReservaAlquilerResponseDTO.fromEntityPublico(reserva));
+    }
+
+    private String calcularFingerprintReserva(ReservaAlquilerRequestDTO request) {
+        String itemsCanonicos = request.items().stream()
+                .map(i -> i.paqueteId() + ":" + i.cantidad())
+                .sorted()
+                .collect(java.util.stream.Collectors.joining(";"));
+        return IdempotencyUtil.calcularFingerprint(
+                request.documentoCliente() != null ? request.documentoCliente().trim() : "",
+                request.correoCliente() != null ? request.correoCliente().trim().toLowerCase(Locale.ROOT) : "",
+                String.valueOf(request.fechaEvento()),
+                request.modalidadPago() != null ? request.modalidadPago().name() : "",
+                itemsCanonicos
+        );
+    }
+
+    protected ReservaAlquilerResponseDTO ejecutarCrearReservaTx(
+            ReservaAlquilerRequestDTO request,
+            String idempotencyLimpia,
+            String fingerprint
+    ) {
 
         List<Long> paqueteIds = request.items().stream()
                 .map(ItemReservaAlquilerRequestDTO::paqueteId)
@@ -193,6 +252,7 @@ public class AlquilerServiceImpl implements AlquilerService {
         ReservaAlquiler reserva = ReservaAlquiler.builder()
                 .codigoReserva(generarCodigoReservaUnico())
                 .idempotencyKey(idempotencyLimpia)
+                .idempotencyFingerprint(fingerprint)
                 .nombreCliente(request.nombreCliente().trim())
                 .documentoCliente(request.documentoCliente().trim())
                 .telefonoCliente(request.telefonoCliente().trim())
@@ -220,7 +280,7 @@ public class AlquilerServiceImpl implements AlquilerService {
         }
 
         ReservaAlquiler guardada = reservaRepository.save(reserva);
-        ReservaAlquilerResponseDTO response = ReservaAlquilerResponseDTO.fromEntity(guardada);
+        ReservaAlquilerResponseDTO response = ReservaAlquilerResponseDTO.fromEntityPublico(guardada);
         TransaccionUtil.ejecutarDespuesDeCommit(() -> emailService.enviarConfirmacionReservaAlquiler(response));
         log.info("Reserva de alquiler creada: {} (modalidad={}, pagado={})", guardada.getCodigoReserva(), modalidadFinal, montoPagado);
         return response;
@@ -237,7 +297,7 @@ public class AlquilerServiceImpl implements AlquilerService {
                 .orElseThrow(() -> new RecursoNoEncontradoException(
                         "No se encontró una reserva con el código y documento proporcionados."
                 ));
-        return ReservaAlquilerResponseDTO.fromEntity(reserva);
+        return ReservaAlquilerResponseDTO.fromEntityPublico(reserva);
     }
 
     @Override
@@ -363,6 +423,7 @@ public class AlquilerServiceImpl implements AlquilerService {
         }
 
         if (request.estado() != null) {
+            validarTransicionEstadoReserva(reserva.getEstado(), request.estado());
             reserva.setEstado(request.estado());
         }
         if (request.totalEstimado() != null) {
@@ -371,8 +432,7 @@ public class AlquilerServiceImpl implements AlquilerService {
         if (request.montoPagado() != null) {
             reserva.setMontoPagado(request.montoPagado().setScale(2, RoundingMode.HALF_UP));
         }
-        if (reserva.getTotalEstimado().compareTo(BigDecimal.ZERO) > 0
-                && reserva.getMontoPagado().compareTo(reserva.getTotalEstimado()) > 0) {
+        if (reserva.getMontoPagado().compareTo(reserva.getTotalEstimado()) > 0) {
             throw new ReglaNegocioException("El monto pagado no puede superar el total estimado.");
         }
         reserva.setSaldoPendiente(
@@ -383,6 +443,28 @@ public class AlquilerServiceImpl implements AlquilerService {
         }
 
         return ReservaAlquilerResponseDTO.fromEntity(reservaRepository.save(reserva));
+    }
+
+    private void validarTransicionEstadoReserva(EstadoReservaAlquiler actual, EstadoReservaAlquiler nuevo) {
+        if (actual == null || nuevo == null || actual == nuevo) {
+            return;
+        }
+        boolean permitida = switch (actual) {
+            case PENDIENTE -> nuevo == EstadoReservaAlquiler.CONFIRMADA
+                    || nuevo == EstadoReservaAlquiler.EN_EJECUCION
+                    || nuevo == EstadoReservaAlquiler.CANCELADA;
+            case CONFIRMADA -> nuevo == EstadoReservaAlquiler.EN_EJECUCION
+                    || nuevo == EstadoReservaAlquiler.FINALIZADA
+                    || nuevo == EstadoReservaAlquiler.CANCELADA;
+            case EN_EJECUCION -> nuevo == EstadoReservaAlquiler.FINALIZADA
+                    || nuevo == EstadoReservaAlquiler.CANCELADA;
+            case FINALIZADA, CANCELADA -> false;
+        };
+        if (!permitida) {
+            throw new ConflictoException(
+                    "Transición de estado de reserva no permitida: " + actual + " -> " + nuevo + "."
+            );
+        }
     }
 
     private void validarPrecioPaquete(boolean bajoCotizacion, BigDecimal precio) {
@@ -410,7 +492,7 @@ public class AlquilerServiceImpl implements AlquilerService {
         String prefijo = "ALQ-" + LocalDate.now().format(FECHA_CODIGO_FMT) + "-";
         return resolverWebhookHelper().generarCodigoConPrefijoUnico(
                 prefijo,
-                4,
+                10,
                 reservaRepository::existsByCodigoReserva
         );
     }

@@ -1,5 +1,7 @@
 package com.software.territoriodeninos.service;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.software.territoriodeninos.dto.TarifaEventoResponseDTO;
 import com.software.territoriodeninos.dto.TarifaTiempoResponseDTO;
 import com.software.territoriodeninos.dto.tienda.CatalogoAtraccionOnlineDTO;
@@ -11,11 +13,19 @@ import com.software.territoriodeninos.repository.*;
 import com.software.territoriodeninos.util.EstadoAtraccion;
 import com.software.territoriodeninos.util.EstadoSesionJuego;
 import com.software.territoriodeninos.util.IngresoTextoFormatter;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -29,6 +39,7 @@ public class TiendaCatalogoService {
 
     private static final List<EstadoSesionJuego> ESTADOS_SESION_ACTIVAS =
             List.of(EstadoSesionJuego.EN_CURSO, EstadoSesionJuego.PAUSADA);
+    private static final String CATALOGO_PUBLICO_KEY = "CATALOGO_PUBLICO";
 
     private final AtraccionRepository atraccionRepository;
     private final TarifaTiempoRepository tarifaTiempoRepository;
@@ -37,8 +48,47 @@ public class TiendaCatalogoService {
     private final SesionJuegoRepository sesionJuegoRepository;
     private final EstimadorIngresoService estimadorIngresoService;
 
-    @Transactional(readOnly = true)
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private PlatformTransactionManager transactionManager;
+
+    @Value("${app.catalogo.cache-ttl-ms:5000}")
+    private long cacheTtlMs = 5000L;
+
+    private volatile Cache<String, List<CatalogoAtraccionOnlineDTO>> catalogoCache = construirCache(5000L);
+
+    @PostConstruct
+    void initCache() {
+        this.catalogoCache = construirCache(this.cacheTtlMs);
+    }
+
+    private static Cache<String, List<CatalogoAtraccionOnlineDTO>> construirCache(long ttlMs) {
+        return Caffeine.newBuilder()
+                .expireAfterWrite(Duration.ofMillis(Math.max(100L, ttlMs)))
+                .maximumSize(4)
+                .build();
+    }
+
+    public void invalidarCache() {
+        catalogoCache.invalidateAll();
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<CatalogoAtraccionOnlineDTO> obtenerCatalogoPublico() {
+        List<CatalogoAtraccionOnlineDTO> cached = catalogoCache.getIfPresent(CATALOGO_PUBLICO_KEY);
+        if (cached != null) {
+            return cached;
+        }
+        return catalogoCache.get(CATALOGO_PUBLICO_KEY, k -> {
+            if (transactionManager == null) {
+                return construirCatalogoPublico();
+            }
+            TransactionTemplate readTx = new TransactionTemplate(transactionManager);
+            readTx.setReadOnly(true);
+            return readTx.execute(status -> construirCatalogoPublico());
+        });
+    }
+
+    private List<CatalogoAtraccionOnlineDTO> construirCatalogoPublico() {
         List<Atraccion> atracciones = atraccionRepository.findByEstadoInOrderByNombreAsc(
                 List.of(EstadoAtraccion.ACTIVO)
         );

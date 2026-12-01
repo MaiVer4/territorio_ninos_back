@@ -5,6 +5,7 @@ import com.software.territoriodeninos.dto.TarifaEventoResponseDTO;
 import com.software.territoriodeninos.dto.TarifaTiempoResponseDTO;
 import com.software.territoriodeninos.dto.tienda.*;
 import com.software.territoriodeninos.entity.*;
+import com.software.territoriodeninos.exception.ConflictoException;
 import com.software.territoriodeninos.exception.RecursoNoEncontradoException;
 import com.software.territoriodeninos.exception.ReglaNegocioException;
 import com.software.territoriodeninos.repository.*;
@@ -14,12 +15,17 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -62,6 +68,9 @@ public class TiendaServiceImpl implements TiendaService {
     @Setter(onMethod_ = {@Autowired(required = false)})
     private TiendaCatalogoService tiendaCatalogoService;
 
+    @Setter(onMethod_ = {@Autowired(required = false)})
+    private PlatformTransactionManager transactionManager;
+
     private final TiendaWebhookHelper webhookHelperFallback = new TiendaWebhookHelper();
 
     private TiendaWebhookHelper resolverWebhookHelper() {
@@ -99,8 +108,10 @@ public class TiendaServiceImpl implements TiendaService {
         return tarifaResolucionService != null ? tarifaResolucionService : new TarifaResolucionService();
     }
 
+    private static final long WEBHOOK_MAX_DRIFT_SECONDS = 300L;
+
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CompraOnlineResponseDTO procesarCompraOnline(CompraOnlineRequestDTO request, String idempotencyKey) {
         // 1. Protección Honeypot contra bots y spam
         if (request.website() != null && !request.website().isBlank()) {
@@ -116,17 +127,75 @@ public class TiendaServiceImpl implements TiendaService {
             throw new ReglaNegocioException("El método de pago '" + request.metodoPago() + "' no está habilitado para compras online.");
         }
 
-        String idempotencyLimpia = null;
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            idempotencyLimpia = idempotencyKey.trim();
-            if (idempotencyLimpia.length() > 100) {
-                throw new ReglaNegocioException("La cabecera Idempotency-Key no puede superar 100 caracteres.");
-            }
-            Optional<Venta> ventaIdempotente = ventaRepository.findByIdempotencyKey(idempotencyLimpia);
-            if (ventaIdempotente.isPresent()) {
-                return construirRespuestaDesdeVentaExistente(ventaIdempotente.get(), null);
+        String idempotencyLimpia = IdempotencyUtil.validarYNormalizarClave(idempotencyKey);
+        String fingerprint = idempotencyLimpia != null ? calcularFingerprintCompra(request) : null;
+
+        if (idempotencyLimpia != null) {
+            Optional<CompraOnlineResponseDTO> existente = buscarRespuestaIdempotenteSiValida(idempotencyLimpia, fingerprint);
+            if (existente.isPresent()) {
+                return existente.get();
             }
         }
+
+        if (transactionManager == null) {
+            return ejecutarCompraOnlineTx(request, idempotencyLimpia, fingerprint);
+        }
+
+        try {
+            TransactionTemplate writeTx = new TransactionTemplate(transactionManager);
+            return writeTx.execute(status -> ejecutarCompraOnlineTx(request, idempotencyLimpia, fingerprint));
+        } catch (DataIntegrityViolationException ex) {
+            if (idempotencyLimpia != null) {
+                TransactionTemplate readTx = new TransactionTemplate(transactionManager);
+                readTx.setReadOnly(true);
+                Optional<CompraOnlineResponseDTO> recuperada = readTx.execute(
+                        status -> buscarRespuestaIdempotenteSiValida(idempotencyLimpia, fingerprint)
+                );
+                if (recuperada != null && recuperada.isPresent()) {
+                    return recuperada.get();
+                }
+            }
+            throw ex;
+        }
+    }
+
+    private Optional<CompraOnlineResponseDTO> buscarRespuestaIdempotenteSiValida(String idempotencyLimpia, String fingerprint) {
+        Optional<Venta> ventaIdempotente = ventaRepository.findByIdempotencyKey(idempotencyLimpia);
+        if (ventaIdempotente.isEmpty()) {
+            return Optional.empty();
+        }
+        Venta existente = ventaIdempotente.get();
+        if (!IdempotencyUtil.coincideFingerprint(existente.getIdempotencyFingerprint(), fingerprint)) {
+            throw new ConflictoException("La cabecera Idempotency-Key ya fue utilizada para otra solicitud.");
+        }
+        return Optional.of(construirRespuestaDesdeVentaExistente(existente, null));
+    }
+
+    private String calcularFingerprintCompra(CompraOnlineRequestDTO request) {
+        String itemsCanonicos = request.items().stream()
+                .map(i -> String.join("|",
+                        String.valueOf(i.atraccionId()),
+                        String.valueOf(i.tarifaTiempoId()),
+                        String.valueOf(i.tarifaEventoId()),
+                        i.menorNombre() != null ? i.menorNombre().trim().toLowerCase(Locale.ROOT) : "",
+                        String.valueOf(i.menorEdad()),
+                        String.valueOf(i.cantidad())
+                ))
+                .sorted()
+                .collect(java.util.stream.Collectors.joining(";"));
+        return IdempotencyUtil.calcularFingerprint(
+                request.documento() != null ? request.documento().trim() : "",
+                request.correo() != null ? request.correo().trim().toLowerCase(Locale.ROOT) : "",
+                request.metodoPago() != null ? request.metodoPago().name() : "",
+                itemsCanonicos
+        );
+    }
+
+    protected CompraOnlineResponseDTO ejecutarCompraOnlineTx(
+            CompraOnlineRequestDTO request,
+            String idempotencyLimpia,
+            String fingerprint
+    ) {
 
         // 2. Localizar o registrar cliente (sin exponer PII ni asociar menores si el correo difiere)
         String doc = request.documento().trim();
@@ -321,11 +390,12 @@ public class TiendaServiceImpl implements TiendaService {
                 .canalVenta(CanalVenta.ONLINE)
                 .codigoOrden(codigoOrden)
                 .idempotencyKey(idempotencyLimpia)
+                .idempotencyFingerprint(fingerprint)
                 .subtotal(baseGravable)
                 .descuento(BigDecimal.ZERO)
                 .impuestos(impuestos)
                 .montoTotal(total)
-                .montoRecibido(total)
+                .montoRecibido(pagoSimuladoHabilitado ? total : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
                 .cambio(BigDecimal.ZERO)
                 .metodoPago(request.metodoPago())
                 .estadoVenta(estadoInicial)
@@ -336,7 +406,7 @@ public class TiendaServiceImpl implements TiendaService {
 
         Venta ventaGuardada = ventaRepository.save(venta);
 
-        // 6. Persistir Detalles
+        // 6. Persistir Detalles (con snapshot de menor para órdenes PENDIENTE sin asociación de entidad Menor)
         List<DetalleVenta> detallesGuardados = new ArrayList<>();
         for (ItemProcesado item : itemsProcesados) {
             BigDecimal subtotalDetalle = item.precioUnitario().multiply(BigDecimal.valueOf(item.cantidad())).setScale(2, RoundingMode.HALF_UP);
@@ -345,6 +415,8 @@ public class TiendaServiceImpl implements TiendaService {
                     .venta(ventaGuardada)
                     .atraccion(item.atraccion())
                     .menor(item.menor())
+                    .menorNombreSnapshot(item.menorNombre())
+                    .menorEdadSnapshot(item.menorEdad())
                     .tipoTarifa(item.tipoTarifa())
                     .tarifaTiempoId(item.tarifaTiempoId())
                     .tarifaEventoId(item.tarifaEventoId())
@@ -400,8 +472,9 @@ public class TiendaServiceImpl implements TiendaService {
 
     @Override
     @Transactional
-    public CompraOnlineResponseDTO confirmarPagoWebhook(String rawPayload, String signatureHeader) {
-        validarFirmaWebhook(rawPayload, signatureHeader);
+    public WebhookPagoTiendaResponseDTO confirmarPagoWebhook(String rawPayload, String signatureHeader, String timestampHeader) {
+        validarVentanaTimestampWebhook(timestampHeader);
+        validarFirmaWebhook(rawPayload, signatureHeader, timestampHeader);
 
         WebhookPagoTiendaRequestDTO dto;
         try {
@@ -415,6 +488,9 @@ public class TiendaServiceImpl implements TiendaService {
                 || dto.estado() == null || dto.estado().isBlank()) {
             throw new ReglaNegocioException("El código de orden y estado de pago son obligatorios.");
         }
+        if (dto.timestamp() != null) {
+            validarEpochReplay(dto.timestamp());
+        }
 
         String estadoUpper = dto.estado().trim().toUpperCase();
         if (!"APROBADO".equals(estadoUpper) && !"PAGADO".equals(estadoUpper)) {
@@ -425,36 +501,52 @@ public class TiendaServiceImpl implements TiendaService {
         Venta venta = ventaRepository.findByCodigoOrden(codigoOrden)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Orden no encontrada: " + codigoOrden));
 
+        if (dto.monto() != null) {
+            BigDecimal montoRecibido = dto.monto().setScale(2, RoundingMode.HALF_UP);
+            BigDecimal montoOrden = venta.getMontoTotal() != null
+                    ? venta.getMontoTotal().setScale(2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            if (montoRecibido.compareTo(montoOrden) != 0) {
+                throw new ConflictoException("El monto reportado por la pasarela no coincide con el total de la orden.");
+            }
+        }
+
         int filas = ventaRepository.confirmarPagoPendiente(venta.getId());
         if (filas == 0) {
             Venta actual = ventaRepository.findByCodigoOrden(codigoOrden).orElse(venta);
             if (EstadoVenta.PAGADO.equals(actual.getEstadoVenta())) {
-                return construirRespuestaDesdeVentaExistente(actual, null);
+                List<Ticket> ticketsPrevios = ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(actual.getId());
+                int cantidad = ticketsPrevios != null ? ticketsPrevios.size() : 0;
+                return new WebhookPagoTiendaResponseDTO(
+                        actual.getCodigoOrden(),
+                        EstadoVenta.PAGADO,
+                        cantidad,
+                        true,
+                        actual.getMontoTotal()
+                );
             }
             throw new ReglaNegocioException("La orden " + codigoOrden + " no puede confirmarse en estado " + actual.getEstadoVenta());
         }
 
         List<Ticket> existentes = ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(venta.getId());
         if (existentes != null && !existentes.isEmpty()) {
-            return construirRespuestaDesdeVentaExistente(venta, existentes);
+            return new WebhookPagoTiendaResponseDTO(
+                    venta.getCodigoOrden(),
+                    EstadoVenta.PAGADO,
+                    existentes.size(),
+                    true,
+                    venta.getMontoTotal()
+            );
         }
 
         List<DetalleVenta> detalles = venta.getDetalles() != null && !venta.getDetalles().isEmpty()
                 ? venta.getDetalles()
                 : detalleVentaRepository.findByVentaId(venta.getId());
 
-        Map<Long, Integer> duracionesPorTarifa = new HashMap<>();
-        Set<Long> tarifaIdsWebhook = new HashSet<>();
-        for (DetalleVenta dv : detalles) {
-            if (dv.getTarifaTiempoId() != null) tarifaIdsWebhook.add(dv.getTarifaTiempoId());
-        }
-        if (!tarifaIdsWebhook.isEmpty() && tarifaTiempoRepository != null) {
-            tarifaTiempoRepository.findAllById(tarifaIdsWebhook).forEach(tt -> {
-                if (tt.getId() != null && tt.getDuracionMinutos() != null) {
-                    duracionesPorTarifa.put(tt.getId(), tt.getDuracionMinutos());
-                }
-            });
-        }
+        TarifaMapBundle tarifas = cargarTarifasPorDetalles(detalles);
+        Map<Long, Integer> duracionesPorTarifa = tarifas.duracionesPorTarifa();
+        Map<Long, Integer> intentosPorTarifa = tarifas.intentosPorTarifa();
+
         List<ItemProcesado> itemsProcesados = new ArrayList<>();
         for (DetalleVenta dv : detalles) {
             int durBase = resolverTarifa().resolverDuracionBase(dv.getAtraccion());
@@ -470,9 +562,11 @@ public class TiendaServiceImpl implements TiendaService {
                     }
                 }
             }
-            String modTexto = resolverTarifa().resolverModalidadTexto(dv, dv.getAtraccion(), duracionesPorTarifa, Map.of());
-            String nombreMenor = dv.getMenor() != null ? dv.getMenor().getNombreCompleto() : "Invitado";
-            Integer edadMenor = dv.getMenor() != null ? dv.getMenor().getEdad() : null;
+            String modTexto = resolverTarifa().resolverModalidadTexto(
+                    dv, dv.getAtraccion(), duracionesPorTarifa, intentosPorTarifa
+            );
+            String nombreMenor = resolverNombreMenorTicket(null, dv, "Invitado");
+            Integer edadMenor = resolverEdadMenorTicket(null, dv);
             itemsProcesados.add(new ItemProcesado(
                     dv.getAtraccion(),
                     dv.getMenor(),
@@ -501,19 +595,12 @@ public class TiendaServiceImpl implements TiendaService {
                 "CONFIRMACION_WEBHOOK: Orden #" + codigoOrden
         );
 
-        return new CompraOnlineResponseDTO(
-                venta.getId(),
+        return new WebhookPagoTiendaResponseDTO(
                 venta.getCodigoOrden(),
-                cliente != null ? cliente.getNumeroDocumento() : "",
-                nombreCliente,
-                correo,
-                venta.getSubtotal(),
-                venta.getImpuestos(),
-                venta.getMontoTotal(),
-                venta.getMetodoPago(),
-                venta.getFechaVenta(),
-                ticketsEmitidos,
-                EstadoVenta.PAGADO
+                EstadoVenta.PAGADO,
+                ticketsEmitidos.size(),
+                true,
+                venta.getMontoTotal()
         );
     }
 
@@ -628,6 +715,9 @@ public class TiendaServiceImpl implements TiendaService {
             if (atraccionService != null) {
                 atraccionService.invalidarCacheCatalogo();
             }
+            if (tiendaCatalogoService != null) {
+                tiendaCatalogoService.invalidarCache();
+            }
             if (correoDestino != null && !correoDestino.isBlank()) {
                 emailService.enviarBoletasCompraOnline(
                         correoDestino,
@@ -649,19 +739,31 @@ public class TiendaServiceImpl implements TiendaService {
         List<Ticket> tickets = ticketsPreCargados != null
                 ? ticketsPreCargados
                 : ticketRepository.findByDetalleVentaVentaIdOrderByFechaEmisionAsc(venta.getId());
+        List<DetalleVenta> detallesParaTarifas = new ArrayList<>();
+        if (tickets != null) {
+            for (Ticket t : tickets) {
+                if (t.getDetalleVenta() != null) {
+                    detallesParaTarifas.add(t.getDetalleVenta());
+                }
+            }
+        }
+        TarifaMapBundle tarifas = cargarTarifasPorDetalles(detallesParaTarifas);
+
         List<TicketOnlineDTO> ticketDTOs = tickets == null ? List.of() : tickets.stream()
                 .map(t -> {
                     DetalleVenta dv = t.getDetalleVenta();
                     Atraccion a = dv != null ? dv.getAtraccion() : null;
                     Menor m = t.getMenor();
                     String tipoTarifaStr = dv != null && dv.getTipoTarifa() != null ? dv.getTipoTarifa().name() : "TIEMPO";
-                    String modTexto = resolverTarifa().resolverModalidadTexto(dv, a, Map.of(), Map.of());
+                    String modTexto = resolverTarifa().resolverModalidadTexto(
+                            dv, a, tarifas.duracionesPorTarifa(), tarifas.intentosPorTarifa()
+                    );
                     return new TicketOnlineDTO(
                             t.getUuidCodigo(),
                             a != null ? a.getId() : null,
                             a != null ? a.getNombre() : "Atracción",
-                            m != null ? m.getNombreCompleto() : "Invitado",
-                            m != null ? m.getEdad() : null,
+                            resolverNombreMenorTicket(m, dv, "Invitado"),
+                            resolverEdadMenorTicket(m, dv),
                             tipoTarifaStr,
                             modTexto,
                             dv != null ? dv.getPrecioUnitario() : BigDecimal.ZERO,
@@ -704,9 +806,103 @@ public class TiendaServiceImpl implements TiendaService {
         return resolverWebhookHelper().generarCodigoOrdenUnico(ventaRepository::existsByCodigoOrden);
     }
 
-    private void validarFirmaWebhook(String rawPayload, String signatureHeader) {
-        resolverWebhookHelper().validarFirmaWebhook(rawPayload, signatureHeader, webhookSecret);
+    private void validarVentanaTimestampWebhook(String timestampHeader) {
+        if (timestampHeader == null || timestampHeader.isBlank()) {
+            return;
+        }
+        try {
+            long parsed = Long.parseLong(timestampHeader.trim());
+            validarEpochReplay(parsed);
+        } catch (NumberFormatException ex) {
+            throw new AccessDeniedException("Cabecera X-Webhook-Timestamp inválida.");
+        }
     }
+
+    private void validarEpochReplay(long epochValor) {
+        long epochSegundos = epochValor > 1_000_000_000_000L ? epochValor / 1000L : epochValor;
+        long diff = Math.abs(Instant.now().getEpochSecond() - epochSegundos);
+        if (diff > WEBHOOK_MAX_DRIFT_SECONDS) {
+            throw new AccessDeniedException("Webhook expirado o fuera de la ventana anti-replay permitida.");
+        }
+    }
+
+    private void validarFirmaWebhook(String rawPayload, String signatureHeader, String timestampHeader) {
+        try {
+            resolverWebhookHelper().validarFirmaWebhook(rawPayload, signatureHeader, webhookSecret);
+        } catch (AccessDeniedException ex) {
+            if (timestampHeader != null && !timestampHeader.isBlank() && rawPayload != null) {
+                resolverWebhookHelper().validarFirmaWebhook(timestampHeader.trim() + "." + rawPayload, signatureHeader, webhookSecret);
+                return;
+            }
+            throw ex;
+        }
+    }
+
+    private String resolverNombreMenorTicket(Menor menor, DetalleVenta dv, String fallback) {
+        if (menor != null && menor.getNombreCompleto() != null && !menor.getNombreCompleto().isBlank()) {
+            return menor.getNombreCompleto();
+        }
+        if (dv != null && dv.getMenorNombreSnapshot() != null && !dv.getMenorNombreSnapshot().isBlank()) {
+            return dv.getMenorNombreSnapshot();
+        }
+        if (dv != null && dv.getMenor() != null && dv.getMenor().getNombreCompleto() != null) {
+            return dv.getMenor().getNombreCompleto();
+        }
+        return fallback;
+    }
+
+    private Integer resolverEdadMenorTicket(Menor menor, DetalleVenta dv) {
+        if (menor != null && menor.getEdad() != null) {
+            return menor.getEdad();
+        }
+        if (dv != null && dv.getMenorEdadSnapshot() != null) {
+            return dv.getMenorEdadSnapshot();
+        }
+        return (dv != null && dv.getMenor() != null) ? dv.getMenor().getEdad() : null;
+    }
+
+    private TarifaMapBundle cargarTarifasPorDetalles(Collection<DetalleVenta> detalles) {
+        Map<Long, Integer> duracionesPorTarifa = new HashMap<>();
+        Map<Long, Integer> intentosPorTarifa = new HashMap<>();
+        if (detalles == null || detalles.isEmpty()) {
+            return new TarifaMapBundle(duracionesPorTarifa, intentosPorTarifa);
+        }
+        Set<Long> tarifaTiempoIds = new HashSet<>();
+        Set<Long> tarifaEventoIds = new HashSet<>();
+        for (DetalleVenta dv : detalles) {
+            if (dv != null) {
+                if (dv.getTarifaTiempoId() != null) {
+                    tarifaTiempoIds.add(dv.getTarifaTiempoId());
+                }
+                if (dv.getTarifaEventoId() != null) {
+                    tarifaEventoIds.add(dv.getTarifaEventoId());
+                }
+            }
+        }
+        if (!tarifaTiempoIds.isEmpty() && tarifaTiempoRepository != null) {
+            List<TarifaTiempo> encontradas = tarifaTiempoRepository.findAllById(tarifaTiempoIds);
+            if (encontradas != null) {
+                for (TarifaTiempo tt : encontradas) {
+                    if (tt != null && tt.getId() != null && tt.getDuracionMinutos() != null) {
+                        duracionesPorTarifa.put(tt.getId(), tt.getDuracionMinutos());
+                    }
+                }
+            }
+        }
+        if (!tarifaEventoIds.isEmpty() && tarifaEventoRepository != null) {
+            List<TarifaEvento> encontradas = tarifaEventoRepository.findAllById(tarifaEventoIds);
+            if (encontradas != null) {
+                for (TarifaEvento te : encontradas) {
+                    if (te != null && te.getId() != null && te.getIntentos() != null) {
+                        intentosPorTarifa.put(te.getId(), te.getIntentos());
+                    }
+                }
+            }
+        }
+        return new TarifaMapBundle(duracionesPorTarifa, intentosPorTarifa);
+    }
+
+    private record TarifaMapBundle(Map<Long, Integer> duracionesPorTarifa, Map<Long, Integer> intentosPorTarifa) {}
 
     private record ItemProcesado(
             Atraccion atraccion,
@@ -747,41 +943,13 @@ public class TiendaServiceImpl implements TiendaService {
             return List.of();
         }
 
-        Map<Long, Integer> duracionesPorTarifa = new HashMap<>();
-        Map<Long, Integer> intentosPorTarifa = new HashMap<>();
-
-        Set<Long> tarifaTiempoIds = new HashSet<>();
-        Set<Long> tarifaEventoIds = new HashSet<>();
-        for (Ticket t : tickets) {
-            if (t.getDetalleVenta() != null) {
-                if (t.getDetalleVenta().getTarifaTiempoId() != null) {
-                    tarifaTiempoIds.add(t.getDetalleVenta().getTarifaTiempoId());
-                }
-                if (t.getDetalleVenta().getTarifaEventoId() != null) {
-                    tarifaEventoIds.add(t.getDetalleVenta().getTarifaEventoId());
-                }
-            }
-        }
-        if (!tarifaTiempoIds.isEmpty() && tarifaTiempoRepository != null) {
-            List<TarifaTiempo> encontradas = tarifaTiempoRepository.findAllById(tarifaTiempoIds);
-            if (encontradas != null) {
-                for (TarifaTiempo tt : encontradas) {
-                    if (tt.getId() != null && tt.getDuracionMinutos() != null) {
-                        duracionesPorTarifa.put(tt.getId(), tt.getDuracionMinutos());
-                    }
-                }
-            }
-        }
-        if (!tarifaEventoIds.isEmpty() && tarifaEventoRepository != null) {
-            List<TarifaEvento> encontradas = tarifaEventoRepository.findAllById(tarifaEventoIds);
-            if (encontradas != null) {
-                for (TarifaEvento te : encontradas) {
-                    if (te.getId() != null && te.getIntentos() != null) {
-                        intentosPorTarifa.put(te.getId(), te.getIntentos());
-                    }
-                }
-            }
-        }
+        List<DetalleVenta> detallesTickets = tickets.stream()
+                .map(Ticket::getDetalleVenta)
+                .filter(Objects::nonNull)
+                .toList();
+        TarifaMapBundle tarifas = cargarTarifasPorDetalles(detallesTickets);
+        Map<Long, Integer> duracionesPorTarifa = tarifas.duracionesPorTarifa();
+        Map<Long, Integer> intentosPorTarifa = tarifas.intentosPorTarifa();
 
         return tickets.stream()
                 .map(t -> {
@@ -798,8 +966,8 @@ public class TiendaServiceImpl implements TiendaService {
                             t.getUuidCodigo(),
                             a != null ? a.getId() : null,
                             a != null ? a.getNombre() : "Atracción",
-                            m != null ? m.getNombreCompleto() : "General",
-                            m != null ? m.getEdad() : null,
+                            resolverNombreMenorTicket(m, dv, "General"),
+                            resolverEdadMenorTicket(m, dv),
                             tipoTarifaStr,
                             modTexto,
                             dv != null ? dv.getPrecioUnitario() : BigDecimal.ZERO,
