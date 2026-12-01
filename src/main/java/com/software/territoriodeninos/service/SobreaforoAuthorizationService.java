@@ -7,6 +7,7 @@ import com.software.territoriodeninos.entity.AutorizacionSobreaforo;
 import com.software.territoriodeninos.entity.Usuario;
 import com.software.territoriodeninos.repository.AutorizacionSobreaforoRepository;
 import com.software.territoriodeninos.repository.UsuarioRepository;
+import com.software.territoriodeninos.util.EstadoUsuario;
 import com.software.territoriodeninos.util.NombreRol;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -15,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
@@ -160,40 +160,17 @@ public class SobreaforoAuthorizationService {
             return new ValidacionSupervisor(false, null);
         }
 
-        NombreRol rolActual = usuarioActual.getRol() != null ? usuarioActual.getRol().getNombre() : null;
-        if ((NombreRol.ADMINISTRADOR.equals(rolActual) || NombreRol.COORDINADOR.equals(rolActual))
-                && usuarioActual.getPassword() != null
-                && passwordEncoder.matches(pinIngresado, usuarioActual.getPassword())) {
-            return new ValidacionSupervisor(true, usuarioActual);
-        }
-
-        Usuario adminMatch = buscarSupervisorCoincidente(
-                usuarioRepository.findByRolNombre(NombreRol.ADMINISTRADOR), passwordEncoder, pinIngresado);
-        if (adminMatch != null) {
-            return new ValidacionSupervisor(true, adminMatch);
-        }
-        Usuario coordMatch = buscarSupervisorCoincidente(
-                usuarioRepository.findByRolNombre(NombreRol.COORDINADOR), passwordEncoder, pinIngresado);
-        if (coordMatch != null) {
-            return new ValidacionSupervisor(true, coordMatch);
-        }
-        return new ValidacionSupervisor(false, null);
-    }
-
-    private Usuario buscarSupervisorCoincidente(
-            List<Usuario> supervisores,
-            PasswordEncoder passwordEncoder,
-            String pinIngresado
-    ) {
-        if (supervisores == null) {
-            return null;
-        }
-        for (Usuario sup : supervisores) {
-            if (sup != null && sup.estaActivo() && sup.getPassword() != null
-                    && passwordEncoder.matches(pinIngresado, sup.getPassword())) {
-                return sup;
+        if (usuarioActual != null && (usuarioActual.getEstado() == null || EstadoUsuario.ACTIVO.equals(usuarioActual.getEstado()))) {
+            NombreRol rolActual = usuarioActual.getRol() != null ? usuarioActual.getRol().getNombre() : null;
+            if ((NombreRol.ADMINISTRADOR.equals(rolActual) || NombreRol.COORDINADOR.equals(rolActual))
+                    && usuarioActual.getPassword() != null
+                    && passwordEncoder.matches(pinIngresado, usuarioActual.getPassword())) {
+                return new ValidacionSupervisor(true, usuarioActual);
             }
         }
-        return null;
+
+        // Seguridad: no se realiza barrido global de contraseñas sobre ADMINISTRADOR/COORDINADOR.
+        // Para autorización con contraseña nominal, debe enviarse supervisorCorreo explícito o usar PIN operativo.
+        return new ValidacionSupervisor(false, null);
     }
 }

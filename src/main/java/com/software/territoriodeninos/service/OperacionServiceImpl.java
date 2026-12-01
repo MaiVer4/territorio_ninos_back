@@ -56,10 +56,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.LocalDate;
@@ -99,6 +100,12 @@ public class OperacionServiceImpl implements OperacionService {
 
     @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
     private SobreaforoAuthorizationService sobreaforoAuthorizationService;
+
+    @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
+    private TransactionTemplate transactionTemplate;
+
+    @Setter(onMethod_ = {@org.springframework.beans.factory.annotation.Autowired(required = false)})
+    private LogEscaneoQrService logEscaneoQrService;
 
     private final SesionJuegoMapper sesionJuegoMapperFallback = new SesionJuegoMapper();
     private final SobreaforoAuthorizationService sobreaforoFallback = new SobreaforoAuthorizationService();
@@ -150,10 +157,7 @@ public class OperacionServiceImpl implements OperacionService {
     @Override
     @Transactional(readOnly = true)
     public EstacionTrabajoDTO obtenerEstacionActiva(Authentication auth) {
-        Usuario usuario = resolverUsuarioAutenticado(auth);
-        if (usuario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado o sesión no válida.");
-        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         AsignacionOperario asignacion = resolverAsignacionActiva(usuario);
         if (asignacion == null) {
@@ -208,10 +212,7 @@ public class OperacionServiceImpl implements OperacionService {
             throw new ReglaNegocioException("Los parámetros de lectura QR (UUID del ticket y atraccionId) son obligatorios.");
         }
 
-        Usuario operario = resolverUsuarioAutenticado(auth);
-        if (operario == null) {
-            throw new ReglaNegocioException("Usuario en sesión no válido para registrar la operación.");
-        }
+        Usuario operario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         Atraccion atraccionEstacion = atraccionRepository.findById(request.atraccionId())
                 .orElseThrow(() -> new RecursoNoEncontradoException("Atracción no encontrada con ID: " + request.atraccionId()));
@@ -261,7 +262,9 @@ public class OperacionServiceImpl implements OperacionService {
                 }
             }
             if (prefijo.matches("[0-9a-f]{8,32}")) {
-                List<Ticket> coincidentes = ticketRepository.findByUuidCodigoStartingWith(prefijo);
+                List<Ticket> coincidentes = ticketRepository.findByUuidCodigoStartingWith(
+                        prefijo, org.springframework.data.domain.PageRequest.of(0, 2)
+                );
                 if (coincidentes.size() > 1) {
                     registrarLogEscaneo(null, false, atraccionEstacion, operario, clientIp,
                             request.timestamp(), "RECHAZADO_PREFIJO_AMBIGUO",
@@ -374,10 +377,7 @@ public class OperacionServiceImpl implements OperacionService {
             throw new ReglaNegocioException("El UUID del ticket y el atraccionId son obligatorios para iniciar la sesión.");
         }
 
-        Usuario operario = resolverUsuarioAutenticado(auth);
-        if (operario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado para registrar el inicio de sesión.");
-        }
+        Usuario operario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         Atraccion atraccion = atraccionRepository.findByIdForUpdate(request.atraccionId())
                 .or(() -> atraccionRepository.findById(request.atraccionId()))
@@ -435,12 +435,15 @@ public class OperacionServiceImpl implements OperacionService {
             );
         }
 
-        // Calcular duración
-        int minutos = resolverMinutosAutorizados(detalle, atraccion);
-        int duracionSegundos = Math.max(60, minutos * 60);
-
+        // Calcular duración (EVENTOS_CAIDAS no caduca por reloj)
+        int duracionSegundos = 0;
         LocalDateTime horaInicio = LocalDateTime.now();
-        LocalDateTime horaFin = horaInicio.plusSeconds(duracionSegundos);
+        LocalDateTime horaFin = null;
+        if (atraccion.getTipo() != TipoAtraccion.EVENTOS_CAIDAS) {
+            int minutos = resolverMinutosAutorizados(detalle, atraccion);
+            duracionSegundos = Math.max(60, minutos * 60);
+            horaFin = horaInicio.plusSeconds(duracionSegundos);
+        }
 
         Integer intentos = resolverIntentosAutorizados(detalle, atraccion);
 
@@ -495,10 +498,8 @@ public class OperacionServiceImpl implements OperacionService {
     public ColaAtraccionResponseDTO obtenerCola(Long atraccionId, Authentication auth) {
         Atraccion atraccion = atraccionRepository.findById(atraccionId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Atracción no encontrada con ID: " + atraccionId));
-        Usuario usuario = resolverUsuarioAutenticado(auth);
-        if (usuario != null) {
-            validarEstacionAsignadaAlOperario(usuario, atraccion);
-        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
+        validarEstacionAsignadaAlOperario(usuario, atraccion);
         ColaAtraccionResponseDTO cola = construirColaAtraccion(atraccion);
         return redactarPiiSiTaquillero(cola, usuario);
     }
@@ -509,10 +510,7 @@ public class OperacionServiceImpl implements OperacionService {
             throw new ReglaNegocioException("El motivo de la pausa es obligatorio.");
         }
 
-        Usuario operario = resolverUsuarioAutenticado(auth);
-        if (operario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado para pausar la sesión.");
-        }
+        Usuario operario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         SesionJuego sesion = sesionJuegoRepository.findByIdForUpdate(sesionId)
                 .or(() -> sesionJuegoRepository.findById(sesionId))
@@ -542,10 +540,7 @@ public class OperacionServiceImpl implements OperacionService {
 
     @Override
     public SesionJuegoResponseDTO reanudarSesion(Long sesionId, Authentication auth) {
-        Usuario operario = resolverUsuarioAutenticado(auth);
-        if (operario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado para reanudar la sesión.");
-        }
+        Usuario operario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         SesionJuego sesion = sesionJuegoRepository.findByIdForUpdate(sesionId)
                 .or(() -> sesionJuegoRepository.findById(sesionId))
@@ -558,13 +553,21 @@ public class OperacionServiceImpl implements OperacionService {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        int tiempoRestante = sesion.getTiempoRestantePausa() != null ? sesion.getTiempoRestantePausa() : 0;
-        int toleranciaMin = sesion.getAtraccion() != null && sesion.getAtraccion().getToleranciaMinutos() != null
-                ? sesion.getAtraccion().getToleranciaMinutos() : 0;
-        int excesoPrevio = sesion.getSegundosExceso() != null ? sesion.getSegundosExceso() : 0;
-        LocalDateTime nuevaHoraFin = (tiempoRestante == 0 && excesoPrevio > 0)
-                ? now.minusSeconds((long) toleranciaMin * 60L + excesoPrevio)
-                : now.plusSeconds(tiempoRestante);
+        LocalDateTime nuevaHoraFin;
+        if (sesion.getAtraccion() != null && sesion.getAtraccion().getTipo() == TipoAtraccion.EVENTOS_CAIDAS) {
+            nuevaHoraFin = null;
+        } else if (sesion.getHoraFin() != null && sesion.getFechaPausa() != null) {
+            long segundosPausados = Math.max(0L, Duration.between(sesion.getFechaPausa(), now).toSeconds());
+            nuevaHoraFin = sesion.getHoraFin().plusSeconds(segundosPausados);
+        } else {
+            int tiempoRestante = sesion.getTiempoRestantePausa() != null ? sesion.getTiempoRestantePausa() : 0;
+            int toleranciaMin = sesion.getAtraccion() != null && sesion.getAtraccion().getToleranciaMinutos() != null
+                    ? sesion.getAtraccion().getToleranciaMinutos() : 0;
+            int excesoPrevio = sesion.getSegundosExceso() != null ? sesion.getSegundosExceso() : 0;
+            nuevaHoraFin = (tiempoRestante == 0 && excesoPrevio > 0)
+                    ? now.minusSeconds((long) toleranciaMin * 60L + excesoPrevio)
+                    : now.plusSeconds(tiempoRestante);
+        }
 
         // Cerrar auditoría de pausa abierta
         Optional<LogIncidentePausa> logPausaOpt = logIncidentePausaRepository
@@ -612,10 +615,7 @@ public class OperacionServiceImpl implements OperacionService {
             throw new ReglaNegocioException("El motivo de la pausa general es obligatorio.");
         }
 
-        Usuario operario = resolverUsuarioAutenticado(auth);
-        if (operario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado para ejecutar la pausa general.");
-        }
+        Usuario operario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         Atraccion atraccion = atraccionRepository.findByIdForUpdate(atraccionId)
                 .or(() -> atraccionRepository.findById(atraccionId))
@@ -647,10 +647,7 @@ public class OperacionServiceImpl implements OperacionService {
 
     @Override
     public SesionJuegoResponseDTO registrarSalida(Long sesionId, Authentication auth) {
-        Usuario operario = resolverUsuarioAutenticado(auth);
-        if (operario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado para registrar la salida.");
-        }
+        Usuario operario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         SesionJuego sesion = sesionJuegoRepository.findByIdForUpdate(sesionId)
                 .or(() -> sesionJuegoRepository.findById(sesionId))
@@ -710,10 +707,7 @@ public class OperacionServiceImpl implements OperacionService {
 
     @Override
     public SesionJuegoResponseDTO descontarIntento(Long sesionId, RegistroIntentoEventoDTO request, Authentication auth) {
-        Usuario operario = resolverUsuarioAutenticado(auth);
-        if (operario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado para descontar intento.");
-        }
+        Usuario operario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         SesionJuego sesion = sesionJuegoRepository.findByIdForUpdate(sesionId)
                 .or(() -> sesionJuegoRepository.findById(sesionId))
@@ -766,10 +760,8 @@ public class OperacionServiceImpl implements OperacionService {
     public SincronizacionRelojResponseDTO sincronizarReloj(Long atraccionId, Authentication auth) {
         Atraccion atraccion = atraccionRepository.findById(atraccionId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Atracción no encontrada con ID: " + atraccionId));
-        Usuario usuario = resolverUsuarioAutenticado(auth);
-        if (usuario != null) {
-            validarEstacionAsignadaAlOperario(usuario, atraccion);
-        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
+        validarEstacionAsignadaAlOperario(usuario, atraccion);
 
         ColaAtraccionResponseDTO colaDTO = redactarPiiSiTaquillero(construirColaAtraccion(atraccion), usuario);
 
@@ -817,10 +809,7 @@ public class OperacionServiceImpl implements OperacionService {
             throw new ReglaNegocioException("El ID de la atracción es obligatorio para la vinculación.");
         }
 
-        Usuario usuario = resolverUsuarioAutenticado(auth);
-        if (usuario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado o sesión no válida.");
-        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         // Lock pesimista para serializar vinculaciones concurrentes sobre la misma atracción (evita TOCTOU)
         Atraccion atraccion = atraccionRepository.findByIdForUpdate(atraccionId)
@@ -877,10 +866,7 @@ public class OperacionServiceImpl implements OperacionService {
     @Override
     @Transactional
     public void desvincularEstacion(Authentication auth) {
-        Usuario usuario = resolverUsuarioAutenticado(auth);
-        if (usuario == null) {
-            return;
-        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         AsignacionOperario asignacion = resolverAsignacionActiva(usuario);
         if (asignacion != null) {
@@ -892,17 +878,14 @@ public class OperacionServiceImpl implements OperacionService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void autorizarSobreaforo(AutorizarSobreaforoRequestDTO request, Authentication auth) {
         if (request == null || request.atraccionId() == null
                 || request.claveSupervisor() == null || request.claveSupervisor().isBlank()) {
             throw new ReglaNegocioException("El ID de la atracción y la clave de supervisor son obligatorios.");
         }
 
-        Usuario usuario = resolverUsuarioAutenticado(auth);
-        if (usuario == null) {
-            throw new ReglaNegocioException("Usuario no autenticado o sesión no válida.");
-        }
+        Usuario usuario = authenticatedUserProvider.requerirUsuarioActivo(auth);
 
         Atraccion atraccion = atraccionRepository.findById(request.atraccionId())
                 .orElseThrow(() -> new RecursoNoEncontradoException("Atracción no encontrada con ID: " + request.atraccionId()));
@@ -914,36 +897,62 @@ public class OperacionServiceImpl implements OperacionService {
         validarEstacionAsignadaAlOperario(usuario, atraccion);
 
         String rateLimitKey = "sobreaforo:" + (usuario.getCorreo() != null ? usuario.getCorreo().toLowerCase() : usuario.getId());
+        String supCorreoNorm = (request.supervisorCorreo() != null && !request.supervisorCorreo().isBlank())
+                ? request.supervisorCorreo().trim().toLowerCase()
+                : null;
+        String supervisorRateLimitKey = supCorreoNorm != null ? "sobreaforo:sup:" + supCorreoNorm : null;
+
         if (loginAttemptService != null && loginAttemptService.isBlocked(rateLimitKey)) {
             long minutos = loginAttemptService.getRemainingLockoutMinutes(rateLimitKey);
             throw new CuentaBloqueadaException(
                     "Demasiados intentos fallidos de autorización de sobreaforo. Intente nuevamente en " + minutos + " minutos."
             );
         }
+        if (supervisorRateLimitKey != null && loginAttemptService != null && loginAttemptService.isBlocked(supervisorRateLimitKey)) {
+            long minutos = loginAttemptService.getRemainingLockoutMinutes(supervisorRateLimitKey);
+            throw new CuentaBloqueadaException(
+                    "La cuenta del supervisor superó el límite de intentos de sobreaforo. Intente nuevamente en " + minutos + " minutos."
+            );
+        }
 
+        // Validación BCrypt ejecutada explícitamente fuera de transacción DB
         String pinIngresado = request.claveSupervisor().trim();
         SobreaforoAuthorizationService sobreaforoService = resolverSobreaforoService();
         SobreaforoAuthorizationService.ValidacionSupervisor validacion = sobreaforoService.validarCredencialSupervisor(
-                usuarioRepository, passwordEncoder, supervisorPin, pinIngresado, usuario, request.supervisorCorreo()
+                usuarioRepository, passwordEncoder, supervisorPin, pinIngresado, usuario, supCorreoNorm
         );
         if (!validacion.valida()) {
             if (loginAttemptService != null) {
                 loginAttemptService.loginFailed(rateLimitKey);
+                if (supervisorRateLimitKey != null) {
+                    loginAttemptService.loginFailed(supervisorRateLimitKey);
+                }
             }
             throw new AccessDeniedException("PIN o credencial de supervisor inválida.");
         }
 
         if (loginAttemptService != null) {
             loginAttemptService.loginSucceeded(rateLimitKey);
+            if (supervisorRateLimitKey != null) {
+                loginAttemptService.loginSucceeded(supervisorRateLimitKey);
+            }
         }
 
         String motivo = (request.motivo() != null && !request.motivo().isBlank())
                 ? request.motivo().trim()
                 : "Override de capacidad máxima autorizado";
 
-        sobreaforoService.registrarSobreaforoVigente(
-                autorizacionSobreaforoRepository, usuario, atraccion, validacion.supervisor(), motivo
-        );
+        if (transactionTemplate != null) {
+            transactionTemplate.executeWithoutResult(status ->
+                    sobreaforoService.registrarSobreaforoVigente(
+                            autorizacionSobreaforoRepository, usuario, atraccion, validacion.supervisor(), motivo
+                    )
+            );
+        } else {
+            sobreaforoService.registrarSobreaforoVigente(
+                    autorizacionSobreaforoRepository, usuario, atraccion, validacion.supervisor(), motivo
+            );
+        }
 
         log.warn("Sobreaforo autorizado en atracción '{}' (ID {}) por usuario {} (válido {}s, 1 uso). Motivo: {}",
                 atraccion.getNombre(), atraccion.getId(), usuario.getCorreo(),
@@ -1182,6 +1191,12 @@ public class OperacionServiceImpl implements OperacionService {
             String detalle,
             String codigoRaw
     ) {
+        if (logEscaneoQrService != null) {
+            logEscaneoQrService.registrarLogEscaneo(
+                    uuid, encontrado, atraccion, operario, ip, timestampCliente, resultado, detalle, codigoRaw
+            );
+            return;
+        }
         try {
             String ipSanitizada = ip;
             if (ipSanitizada != null && ipSanitizada.length() > 64) {
@@ -1207,18 +1222,5 @@ public class OperacionServiceImpl implements OperacionService {
         } catch (Exception ex) {
             log.error("Error al persistir registro de auditoría en log_escaneo_qr: {}", ex.getMessage());
         }
-    }
-
-    private Usuario resolverUsuarioAutenticado(Authentication auth) {
-        if (authenticatedUserProvider != null) {
-            return authenticatedUserProvider.resolverUsuario(auth).orElse(null);
-        }
-        if (auth == null) {
-            auth = SecurityContextHolder.getContext().getAuthentication();
-        }
-        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
-            return usuarioRepository.findByCorreo(auth.getName()).orElse(null);
-        }
-        return null;
     }
 }

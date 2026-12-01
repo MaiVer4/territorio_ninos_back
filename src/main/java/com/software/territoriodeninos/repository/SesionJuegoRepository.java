@@ -24,8 +24,22 @@ public interface SesionJuegoRepository extends JpaRepository<SesionJuego, Long> 
     @Query("SELECT s FROM SesionJuego s WHERE s.id = :id")
     Optional<SesionJuego> findByIdForUpdate(@Param("id") Long id);
 
-    @EntityGraph(attributePaths = {"ticket", "atraccion", "menor", "operario"})
-    @Query("SELECT s FROM SesionJuego s WHERE s.estadoSesion = com.software.territoriodeninos.util.EstadoSesionJuego.EN_CURSO AND s.horaFin IS NOT NULL AND s.horaFin <= :umbral")
+    @EntityGraph(attributePaths = {
+        "ticket",
+        "ticket.detalleVenta",
+        "ticket.detalleVenta.venta",
+        "ticket.detalleVenta.venta.cliente",
+        "atraccion",
+        "menor",
+        "operario"
+    })
+    @Query("""
+        SELECT s FROM SesionJuego s
+        WHERE s.estadoSesion = com.software.territoriodeninos.util.EstadoSesionJuego.EN_CURSO
+          AND s.horaFin IS NOT NULL
+          AND s.horaFin <= :umbral
+          AND (s.alertaPreExpiracionEnviada = false OR s.alertaExpiracionEnviada = false)
+    """)
     List<SesionJuego> findEnCursoConVencimientoHasta(@Param("umbral") LocalDateTime umbral);
 
     @Modifying

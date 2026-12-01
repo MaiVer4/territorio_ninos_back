@@ -216,7 +216,7 @@ class OperacionCicloCompletoIntegrationTest {
         assertEquals(9, aforo.cuposLibres());
 
         // 7. Sincronizar reloj de terminal móvil (HU-35.01)
-        SincronizacionRelojResponseDTO sync = operacionService.sincronizarReloj(atraccion.getId());
+        SincronizacionRelojResponseDTO sync = operacionService.sincronizarReloj(atraccion.getId(), authOperario);
         assertTrue(sync.serverEpochMillis() > 0);
         assertEquals(1, sync.colaActualizada().ocupacionActiva());
 
